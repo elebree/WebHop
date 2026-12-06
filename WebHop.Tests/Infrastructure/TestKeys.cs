@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,8 +9,14 @@ namespace WebHop.Tests.Infrastructure
     /// <summary>The issuer of the tests' gateways, and tokens from it.</summary>
     internal static class TestKeys
     {
-        /// <summary>Allows tunnels on both loopback names, whatever their port, for tokens with paths alone.</summary>
-        public static KeySet Set { get; } = KeySet.Create([AudienceEntry.Parse("http://127.0.0.1/"), AudienceEntry.Parse("http://localhost/")]);
+        private static readonly ConcurrentDictionary<string, KeySet> Sets = new();
+
+        /// <summary>Allows tunnels on both loopback names, whatever their port, for tokens with paths alone. Its key is ML-DSA-65, the default.</summary>
+        public static KeySet Set => SetOf(IssuerKey.DefaultAlgorithm);
+
+        /// <summary>A set like <see cref="Set"/> with a key of <paramref name="algorithm"/>, made once.</summary>
+        public static KeySet SetOf(string algorithm) =>
+            Sets.GetOrAdd(algorithm, a => KeySet.Create([AudienceEntry.Parse("http://127.0.0.1/"), AudienceEntry.Parse("http://localhost/")], algorithm: a));
 
         /// <summary>
         /// A token from <paramref name="set"/> (<see cref="Set"/> by default) serving <paramref name="audience"/>
@@ -56,12 +63,12 @@ namespace WebHop.Tests.Infrastructure
         public static string Encode(string text) => Base64UrlText.Encode(Encoding.UTF8.GetBytes(text));
 
         /// <summary>
-        /// The set's signing key as .NET's own ECDsa, read from the set's file form, to sign without WebHop's
-        /// code: in other encodings, or through another JWT library.
+        /// The signing key of an ES256 set (<see cref="SetOf"/> ES256 by default) as .NET's own ECDsa, read from the
+        /// set's file form, to sign without WebHop's code: in other encodings, or through another JWT library.
         /// </summary>
         public static ECDsa PrivateKey(KeySet? set = null)
         {
-            set ??= Set;
+            set ??= SetOf(IssuerKey.ES256);
             using var json = JsonDocument.Parse(set.ToJson());
             var kid = set.SigningKey!.KeyId;
             var jwk = json.RootElement.GetProperty("keys").EnumerateArray().Single(k => k.GetProperty("kid").GetString() == kid);

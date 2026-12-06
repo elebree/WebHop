@@ -1,6 +1,6 @@
 # WebHop.Core
 
-Shared types for [WebHop](https://github.com/elebree/WebHop): the WebSocket tunnel stream, header names, constants, and the tokens servers open tunnels with. It reads what an origin's token says (`OriginToken`, `AudienceEntry`), issues tokens from an issuer's key set, and checks them as the gateway does. It depends on nothing beyond .NET.
+Shared types for [WebHop](https://github.com/elebree/WebHop): the WebSocket tunnel stream, header names, constants, and the tokens servers open tunnels with. It reads what an origin's token says (`OriginToken`, `AudienceEntry`), issues tokens from an issuer's key set, and checks them as the gateway does. Its one dependency is [BouncyCastle](https://www.nuget.org/packages/BouncyCastle.Cryptography), for ML-DSA-65.
 
 You don't need to reference this package directly. It comes with the packages you install:
 
@@ -40,7 +40,9 @@ if (result.IsValid && validator.CheckHost(result.Token!, "app1.example.com") is 
 }
 ```
 
-A token is ES256-signed, typed `webhop+jwt`, and names its key by its RFC 7638 thumbprint. The validator accepts exactly that shape. The algorithm comes from the key, never from the token. The header can't bring its own key or critical extensions, and base64url is read strictly, so one signature makes one token.
+A token is signed with its key's algorithm, ML-DSA-65 or ES256, typed `webhop+jwt`, and names its key by its RFC 7638 thumbprint. The validator accepts exactly that shape. The algorithm comes from the key, never from the token: the header's `alg` must name the key's. The header can't bring its own key or critical extensions, and base64url is read strictly, so one signature makes one token.
+
+New keys are ML-DSA-65 (RFC 9964), which is post-quantum, unless you ask for ES256. BouncyCastle signs and verifies ML-DSA-65, so it works alike on every platform and .NET version the package targets. An ML-DSA-65 token is about 5 KB, an ES256 one under 1 KB.
 
 ## More
 

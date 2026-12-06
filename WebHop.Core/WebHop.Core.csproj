@@ -6,13 +6,18 @@
     <Nullable>enable</Nullable>
 
     <PackageId>WebHop.Core</PackageId>
-    <Description>Shared types for WebHop: the tunnel stream, header names, constants, and origin tokens: reading them, issuing them from an issuer's key set (ES256) and checking them as the gateway does. No dependencies beyond .NET. Installed with WebHop.Origin and WebHop.Gateway; reference it directly only to issue tokens from your own app.</Description>
+    <Description>Shared types for WebHop: the tunnel stream, header names, constants, and origin tokens: reading them, issuing them from an issuer's key set (ML-DSA-65 or ES256) and checking them as the gateway does. Its one dependency is BouncyCastle, for ML-DSA-65. Installed with WebHop.Origin and WebHop.Gateway; reference it directly only to issue tokens from your own app.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- The issuer and token commands, shared by both tools -->
     <InternalsVisibleTo Include="webhop" />
     <InternalsVisibleTo Include="WebHop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ML-DSA-65, the same on every target and platform: .NET's own MLDsa needs .NET 10 and an OS that has it -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
   </ItemGroup>
 
 </Project>

@@ -1,43 +1,51 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace WebHop.Core
 {
     /// <summary>
-    /// One issuer key: an ECDSA P-256 key that signs tokens with ES256, as a JWK. Its <c>kid</c> is its
-    /// RFC 7638 thumbprint, so two keys never share a name. In a private set it has its private part
-    /// (<c>d</c>); a retired key keeps only its public part to verify tokens it signed before.
+    /// One issuer key, as a JWK: an ML-DSA-65 key (RFC 9964's AKP) or an ECDSA P-256 key, which signs tokens with
+    /// its own algorithm and no other. Its <c>kid</c> is its RFC 7638 thumbprint, so two keys never share a name. In
+    /// a private set it has its private part (<c>priv</c> or <c>d</c>); a retired key keeps only its public part to
+    /// verify tokens it signed before.
     /// </summary>
     public sealed class IssuerKey
     {
-        /// <summary>The only algorithm WebHop's keys use; the gateway uses no other with them.</summary>
-        public const string Algorithm = "ES256";
+        /// <summary>ML-DSA-65 (FIPS 204, RFC 9964): post-quantum, and what new keys use unless told otherwise.</summary>
+        public const string MLDsa65 = "ML-DSA-65";
 
-        /// <summary>An ES256 signature: r and s, 32 bytes each (IEEE P1363), as JWS carries it (RFC 7518 §3.4).</summary>
-        internal const int SignatureSize = 64;
+        /// <summary>ES256 (RFC 7518): ECDSA on P-256 with SHA-256.</summary>
+        public const string ES256 = "ES256";
 
-        private const int CoordinateSize = 32;
+        public const string DefaultAlgorithm = MLDsa65;
 
-        private readonly byte[] x;
-        private readonly byte[] y;
-        private readonly byte[]? d;
+        /// <summary>The algorithms WebHop's keys may have, the default first.</summary>
+        public static IReadOnlyList<string> Algorithms { get; } = [.. KeyAlgorithm.All.Select(a => a.Name)];
 
-        private IssuerKey(byte[] x, byte[] y, byte[]? d, bool verifyOnly, DateTimeOffset? retired)
+        private readonly KeyAlgorithm algorithm;
+        private readonly byte[] publicKey;
+        private readonly byte[]? privateKey;
+
+        private IssuerKey(KeyAlgorithm algorithm, byte[] publicKey, byte[]? privateKey, bool verifyOnly, DateTimeOffset? retired)
         {
-            this.x = x;
-            this.y = y;
-            this.d = d;
+            this.algorithm = algorithm;
+            this.publicKey = publicKey;
+            this.privateKey = privateKey;
             VerifyOnly = verifyOnly;
             Retired = retired;
-            KeyId = Thumbprint(x, y);
+            KeyId = algorithm.Thumbprint(publicKey);
         }
 
         /// <summary><c>kid</c>: the key's RFC 7638 thumbprint.</summary>
         public string KeyId { get; }
 
-        /// <summary>Whether it has its private part (<c>d</c>).</summary>
-        public bool HasPrivateKey => d is not null;
+        /// <summary><c>alg</c>: what the key signs with. Its tokens state it, and the gateway takes no other with it.</summary>
+        public string Algorithm => algorithm.Name;
+
+        /// <summary>The exact length of the key's signatures.</summary>
+        internal int SignatureSize => algorithm.SignatureSize;
+
+        /// <summary>Whether it has its private part (<c>priv</c> or <c>d</c>).</summary>
+        public bool HasPrivateKey => privateKey is not null;
 
         /// <summary>Whether it only verifies (<c>"key_ops": ["verify"]</c>), as a rotated-out key does.</summary>
         public bool VerifyOnly { get; }
@@ -45,65 +53,44 @@ namespace WebHop.Core
         /// <summary>When it was rotated out; kept in private sets only.</summary>
         public DateTimeOffset? Retired { get; }
 
-        public bool CanSign => d is not null && !VerifyOnly;
+        public bool CanSign => privateKey is not null && !VerifyOnly;
 
-        public static IssuerKey Generate()
+        /// <exception cref="ArgumentException"><paramref name="algorithm"/> is not one of <see cref="Algorithms"/>.</exception>
+        public static IssuerKey Generate(string algorithm = DefaultAlgorithm)
         {
-            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var parameters = ecdsa.ExportParameters(includePrivateParameters: true);
-            return new IssuerKey(parameters.Q.X!, parameters.Q.Y!, parameters.D, verifyOnly: false, retired: null);
+            var kind = Find(algorithm);
+            var (publicPart, privatePart) = kind.Generate();
+            return new IssuerKey(kind, publicPart, privatePart, verifyOnly: false, retired: null);
         }
 
+        private static KeyAlgorithm Find(string algorithm) =>
+            KeyAlgorithm.Find(algorithm) ?? throw new ArgumentException($"WebHop's keys are {string.Join(" or ", Algorithms)}, not {algorithm}.", nameof(algorithm));
+
         /// <summary>The key without its private part, only verifying from <paramref name="when"/> on.</summary>
-        internal IssuerKey Retire(DateTimeOffset when) => new(x, y, null, verifyOnly: true, retired: when);
+        internal IssuerKey Retire(DateTimeOffset when) => new(algorithm, publicKey, null, verifyOnly: true, retired: when);
 
-        internal IssuerKey WithoutPrivateKey() => new(x, y, null, VerifyOnly, Retired);
+        internal IssuerKey WithoutPrivateKey() => new(algorithm, publicKey, null, VerifyOnly, Retired);
 
-        /// <summary>An ES256 signature: SHA-256 and the raw r‖s (IEEE P1363) form JWS uses.</summary>
+        /// <summary>A signature of <paramref name="data"/> with the key's algorithm, in the form JWS carries it.</summary>
         internal byte[] Sign(byte[] data)
         {
             if (!CanSign)
                 throw new InvalidOperationException($"Key {KeyId} only verifies.");
-            using var ecdsa = CreateECDsa(includePrivate: true);
-            return ecdsa.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return algorithm.Sign(publicKey, privateKey!, data);
         }
 
         /// <summary>
-        /// Whether <paramref name="signature"/> is this key's ES256 signature of <paramref name="data"/>: exactly
-        /// 64 bytes of r‖s, checked with the public part only. Any other length, such as DER, is refused.
+        /// Whether <paramref name="signature"/> is this key's signature of <paramref name="data"/>, checked with the
+        /// public part only. One of any length but <see cref="SignatureSize"/> is refused.
         /// </summary>
-        internal bool Verify(byte[] data, byte[] signature)
-        {
-            if (signature.Length != SignatureSize)
-                return false;
-            using var ecdsa = CreateECDsa(includePrivate: false);
-            return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
+        internal bool Verify(byte[] data, byte[] signature) => algorithm.Verify(publicKey, data, signature);
 
-        private ECDsa CreateECDsa(bool includePrivate) => ECDsa.Create(new ECParameters
-        {
-            Curve = ECCurve.NamedCurves.nistP256,
-            Q = new ECPoint { X = x, Y = y },
-            D = includePrivate ? d : null,
-        });
-
-        /// <summary>The RFC 7638 thumbprint of a P-256 public key: SHA-256 of its required members in order.</summary>
-        internal static string Thumbprint(byte[] x, byte[] y)
-        {
-            var json = $$"""{"crv":"P-256","kty":"EC","x":"{{Base64UrlText.Encode(x)}}","y":"{{Base64UrlText.Encode(y)}}"}""";
-            return Base64UrlText.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
-        }
-
-        /// <param name="isPrivate">Whether to write <c>d</c> and <c>retired</c>, which the public set leaves out.</param>
+        /// <param name="isPrivate">Whether to write the private part and <c>retired</c>, which the public set leaves out.</param>
         internal void WriteTo(Utf8JsonWriter writer, bool isPrivate)
         {
             writer.WriteStartObject();
-            writer.WriteString("kty", "EC");
-            writer.WriteString("crv", "P-256");
-            writer.WriteString("x", Base64UrlText.Encode(x));
-            writer.WriteString("y", Base64UrlText.Encode(y));
-            if (isPrivate && d is not null)
-                writer.WriteString("d", Base64UrlText.Encode(d));
+            writer.WriteString("kty", algorithm.KeyType);
+            algorithm.WriteKey(writer, publicKey, isPrivate ? privateKey : null);
             writer.WriteString("alg", Algorithm);
             writer.WriteString("kid", KeyId);
             if (VerifyOnly)
@@ -117,7 +104,9 @@ namespace WebHop.Core
             writer.WriteEndObject();
         }
 
-        /// <exception cref="FormatException">It isn't an ES256 P-256 key with a matching <c>kid</c>.</exception>
+        /// <exception cref="FormatException">
+        /// It isn't a key of one of <see cref="Algorithms"/> with its thumbprint as <c>kid</c>.
+        /// </exception>
         internal static IssuerKey Read(JsonElement key)
         {
             if (key.ValueKind != JsonValueKind.Object)
@@ -125,17 +114,14 @@ namespace WebHop.Core
 
             var kid = JsonValues.String(key, "kid");
             var name = kid is null ? "a key" : $"key {kid}";
-            if (JsonValues.String(key, "kty") != "EC" || JsonValues.String(key, "crv") != "P-256")
-                throw new FormatException($"{name} is not an EC P-256 key");
             // The algorithm comes from the key, never from a token: every key states its own
             if (JsonValues.String(key, "alg") is not { } alg)
                 throw new FormatException($"{name} states no alg");
-            if (alg != Algorithm)
-                throw new FormatException($"{name} is for {alg}; WebHop's keys are {Algorithm}");
+            var algorithm = KeyAlgorithm.Find(alg) ?? throw new FormatException($"{name} is for {alg}; WebHop's keys are {string.Join(" or ", Algorithms)}");
+            if (JsonValues.String(key, "kty") != algorithm.KeyType)
+                throw new FormatException($"{name} is not an {algorithm.KeyType} key, as {alg} keys are");
 
-            var x = Coordinate(key, "x", name) ?? throw new FormatException($"{name} has no x");
-            var y = Coordinate(key, "y", name) ?? throw new FormatException($"{name} has no y");
-            var d = Coordinate(key, "d", name);
+            var (publicPart, privatePart) = algorithm.ReadKey(key, name);
 
             var verifyOnly = false;
             if (key.TryGetProperty("key_ops", out var ops))
@@ -145,40 +131,12 @@ namespace WebHop.Core
             }
 
             var retired = JsonValues.Time(key, "retired", name);
-            var result = new IssuerKey(x, y, d, verifyOnly, retired);
+            var result = new IssuerKey(algorithm, publicPart, privatePart, verifyOnly, retired);
             if (kid is null)
                 throw new FormatException($"key {result.KeyId} has no kid");
             if (kid != result.KeyId)
                 throw new FormatException($"key {kid}: its kid is not its RFC 7638 thumbprint ({result.KeyId})");
-
-            try
-            {
-                // Rejects a point that isn't on the curve, and a d that doesn't belong to it
-                using var ecdsa = result.CreateECDsa(includePrivate: true);
-                if (d is not null)
-                {
-                    var check = ecdsa.ExportParameters(includePrivateParameters: false);
-                    if (!check.Q.X!.AsSpan().SequenceEqual(x) || !check.Q.Y!.AsSpan().SequenceEqual(y))
-                        throw new FormatException($"{name}: its d doesn't belong to its x and y");
-                }
-            }
-            // Windows reports a point off the curve as PlatformNotSupportedException ("its parameters are not valid
-            // for this platform"); either way it's a key file problem, not a crash
-            catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
-            {
-                throw new FormatException($"{name} is not a valid P-256 key: {ex.Message}");
-            }
-
             return result;
-        }
-
-        private static byte[]? Coordinate(JsonElement key, string member, string name)
-        {
-            if (!key.TryGetProperty(member, out var value))
-                return null;
-            return value.ValueKind == JsonValueKind.String && Base64UrlText.TryDecode(value.GetString(), out var bytes) && bytes.Length == CoordinateSize
-                ? bytes
-                : throw new FormatException($"{name}: {member} is not 32 bytes of base64url");
         }
     }
 }

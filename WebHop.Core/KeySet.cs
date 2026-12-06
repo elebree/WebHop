@@ -69,12 +69,14 @@ namespace WebHop.Core
         public IssuerKey? SigningKey => keys.LastOrDefault(k => k.CanSign);
 
         /// <summary>A new private set with one key and a random <see cref="Issuer"/>.</summary>
-        /// <exception cref="ArgumentException">A setting is out of range.</exception>
-        public static KeySet Create(IEnumerable<AudienceEntry> allow, string? endpoint = null, TimeSpan? lifetime = null, TimeSpan? maxLifetime = null)
+        /// <param name="algorithm">The key's: one of <see cref="IssuerKey.Algorithms"/>, <see cref="IssuerKey.DefaultAlgorithm"/> when null.</param>
+        /// <exception cref="ArgumentException">A setting is out of range, or the algorithm is not one WebHop's keys use.</exception>
+        public static KeySet Create(IEnumerable<AudienceEntry> allow, string? endpoint = null, TimeSpan? lifetime = null, TimeSpan? maxLifetime = null,
+            string? algorithm = null)
         {
             var max = maxLifetime ?? DefaultMaxLifetime;
             var set = new KeySet(RandomId(), endpoint ?? Constants.DefaultWebHopEndpoint, [.. allow], max,
-                null, [], lifetime ?? (DefaultLifetime < max ? DefaultLifetime : max), [IssuerKey.Generate()]);
+                null, [], lifetime ?? (DefaultLifetime < max ? DefaultLifetime : max), [IssuerKey.Generate(algorithm ?? IssuerKey.DefaultAlgorithm)]);
             if (set.Problem() is { } problem)
                 throw new ArgumentException(problem);
             return set;
@@ -359,12 +361,12 @@ namespace WebHop.Core
 
         internal static string Header(IssuerKey key) => WriteJson(writer =>
         {
-            writer.WriteString("alg", IssuerKey.Algorithm);
+            writer.WriteString("alg", key.Algorithm);
             writer.WriteString("typ", Constants.TokenType);
             writer.WriteString("kid", key.KeyId);
         });
 
-        /// <summary>A JWS in compact form: the base64url header, payload and ES256 signature, joined by dots.</summary>
+        /// <summary>A JWS in compact form: the base64url header, payload and the key's signature, joined by dots.</summary>
         internal static string Sign(string header, string payload, IssuerKey key)
         {
             var signingInput = Base64UrlText.Encode(Encoding.UTF8.GetBytes(header)) + "." + Base64UrlText.Encode(Encoding.UTF8.GetBytes(payload));
@@ -388,12 +390,15 @@ namespace WebHop.Core
         /// (<c>"key_ops": ["verify"]</c>), so the gateway still accepts its tokens; it's marked <c>retired</c>,
         /// and <see cref="DropRetiredKeys"/> removes it once <see cref="MaxLifetime"/> has passed since.
         /// </summary>
-        public void Rotate(DateTimeOffset now)
+        /// <param name="algorithm">The new key's, whatever the old one's: <see cref="IssuerKey.DefaultAlgorithm"/> when null.</param>
+        /// <exception cref="ArgumentException">The algorithm is not one WebHop's keys use.</exception>
+        public void Rotate(DateTimeOffset now, string? algorithm = null)
         {
+            var key = IssuerKey.Generate(algorithm ?? IssuerKey.DefaultAlgorithm);
             for (var i = 0; i < keys.Count; i++)
                 if (keys[i].CanSign)
                     keys[i] = keys[i].Retire(now);
-            keys.Add(IssuerKey.Generate());
+            keys.Add(key);
         }
 
         /// <summary>Retired keys whose last tokens have all expired; returns how many were dropped.</summary>

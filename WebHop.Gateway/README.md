@@ -42,7 +42,7 @@ Every request is forwarded to an app whose token serves the request's host and p
 
 ## Keys and tokens
 
-Each app opens its tunnels with a token, `wh_…`: a JWT signed with ES256 that names the app (its origin id), what it serves, how many tunnels it may keep open, and when it expires. You issue tokens with `webhop` on your own machine, which keeps the private key. The gateway only needs the public key set, `whk_…`, which `webhop issuer init` prints:
+Each app opens its tunnels with a token, `wh_…`: a JWT signed with ML-DSA-65 (or ES256) that names the app (its origin id), what it serves, how many tunnels it may keep open, and when it expires. You issue tokens with `webhop` on your own machine, which keeps the private key. The gateway only needs the public key set, `whk_…`, which `webhop issuer init` prints:
 
 ```sh
 webhop issuer init gateway.example.com     # prints whk_… for the gateway

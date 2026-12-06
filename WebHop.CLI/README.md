@@ -99,16 +99,18 @@ webhop token list *.example.com
 webhop token revoke <token>
 # A new signing key; the old one still verifies until its tokens have expired
 webhop issuer rotate *.example.com
+# A set with an ES256 key instead, for smaller tokens
+webhop issuer init gateway.example.com --alg ES256
 ```
 
 The values meant for other programs, `whk_…` and `wh_…`, go to standard output alone; what's said about them goes to standard error.
 
 | Command | What it does |
 |---|---|
-| `issuer init <host>` | A new key set for a gateway; prints the public set, `whk_…` |
+| `issuer init <host>` | A new key set for a gateway, with an ML-DSA-65 key; prints the public set, `whk_…` |
 | `issuer list` | The key sets on this machine, with their keys and how many of their tokens haven't expired |
 | `issuer public <host\|file>` | Prints the public set again |
-| `issuer rotate <host\|file>` | Adds a signing key; the old one only verifies, and is dropped once its tokens have expired |
+| `issuer rotate <host\|file>` | Adds a signing key, ML-DSA-65 unless `--alg` says otherwise; the old one only verifies, and is dropped once its tokens have expired |
 | `token issue <host[/path]\|url>...` | A token serving those; several make one token serving all of them |
 | `token list <host\|file>` | The tokens issued from a set, from its log |
 | `token revoke <token>` | Revokes a token by its serial |
@@ -124,9 +126,12 @@ The values meant for other programs, `whk_…` and `wh_…`, go to standard outp
 | `--relative` | Serve the path on whatever host the server connects to, instead of the host named |
 | `--allow` | With `issuer init`: more hosts or paths tokens may claim |
 | `--ept` | With `issuer init`: another tunnel endpoint than `/webhop`, so scanners don't find the gateway by it |
+| `--alg` | With `issuer init` and `issuer rotate`: the new key's algorithm, `ML-DSA-65` (default) or `ES256` |
 | `--set` | The set's file, instead of finding it by host |
 
 Hosts are written as `app1.example.com`, with a path (`app1.example.com/api/v1`) or as a URL (`https://app1.example.com`); without a scheme it's `https://`, and `http://` is for a gateway without TLS. zsh refuses an unquoted `*`, so `_.example.com` works too.
+
+Keys are ML-DSA-65, which is post-quantum, unless `--alg ES256` asks for ES256. `issuer rotate` moves an ES256 set over to ML-DSA-65: tokens of both keys stay valid until the old ones expire. An ML-DSA-65 token is about 5 KB, an ES256 one under 1 KB.
 
 Revoking writes the serial into the set's `deny` list, so it takes effect once the gateway runs with the new public set, which restarts it; servers reconnect within seconds.
 

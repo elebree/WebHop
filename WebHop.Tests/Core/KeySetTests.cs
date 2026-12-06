@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.IdentityModel.Tokens;
 using WebHop.Core;
+using WebHop.Tests.Infrastructure;
 
 namespace WebHop.Tests.Core
 {
@@ -8,7 +9,8 @@ namespace WebHop.Tests.Core
     {
         private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_795_046_400);
 
-        private static KeySet Wildcard(string? endpoint = null) => KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], endpoint);
+        private static KeySet Wildcard(string? endpoint = null, string? algorithm = null) =>
+            KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], endpoint, algorithm: algorithm);
 
         [Test]
         public void A_new_set_has_one_signing_key_and_a_random_issuer()
@@ -30,7 +32,8 @@ namespace WebHop.Tests.Core
         [Test]
         public void The_key_id_is_the_rfc_7638_thumbprint()
         {
-            var set = Wildcard();
+            // IdentityModel knows EC keys' thumbprints; ML-DSA-65's is checked against RFC 9964's example
+            var set = Wildcard(algorithm: IssuerKey.ES256);
             using var json = JsonDocument.Parse(set.ToPublicJson());
             var jwk = new JsonWebKey(json.RootElement.GetProperty("keys")[0].GetRawText());
 
@@ -49,7 +52,7 @@ namespace WebHop.Tests.Core
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(set.Encode(), Does.StartWith(Constants.KeySetPrefix));
-                Assert.That(json, Does.Not.Contain("\"d\"").And.Not.Contain("lifetime\"").And.Not.Contain("retired"));
+                Assert.That(json, Does.Not.Contain("\"d\"").And.Not.Contain("\"priv\"").And.Not.Contain("lifetime\"").And.Not.Contain("retired"));
                 Assert.That(json, Does.Contain("maxLifetime"));
                 Assert.That(parsed.IsPrivate, Is.False);
                 Assert.That(parsed.SigningKey, Is.Null);
@@ -66,7 +69,7 @@ namespace WebHop.Tests.Core
             var jwks = new JsonWebKeySet(set.ToPublicJson());
 
             Assert.That(jwks.Keys.Single().Kid, Is.EqualTo(set.Keys[0].KeyId));
-            Assert.That(jwks.Keys.Single().Alg, Is.EqualTo("ES256"));
+            Assert.That(jwks.Keys.Single().Alg, Is.EqualTo(set.Keys[0].Algorithm));
             Assert.That(jwks.AdditionalData.Keys, Does.Contain("iss").And.Contain("allow"));
         }
 
@@ -121,12 +124,12 @@ namespace WebHop.Tests.Core
         }
 
         [TestCase("alg", null, "states no alg")]
-        [TestCase("alg", "RS256", "WebHop's keys are ES256")]
+        [TestCase("alg", "RS256", "WebHop's keys are ML-DSA-65 or ES256")]
         [TestCase("kid", "someone-else", "thumbprint")]
         [TestCase("crv", "P-384", "P-256")]
-        public void Keys_must_be_es256_with_their_thumbprint_as_kid(string member, string? value, string message)
+        public void Keys_must_be_of_webhops_algorithms_with_their_thumbprint_as_kid(string member, string? value, string message)
         {
-            var json = JsonDocument.Parse(Wildcard().ToPublicJson()).RootElement;
+            var json = JsonDocument.Parse(Wildcard(algorithm: IssuerKey.ES256).ToPublicJson()).RootElement;
             var set = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json.GetRawText())!;
             var key = JsonSerializer.Deserialize<Dictionary<string, object?>>(set["keys"][0].GetRawText())!;
             if (value is null)
@@ -147,18 +150,19 @@ namespace WebHop.Tests.Core
             Assert.That(KeySet.Parse(json).MaxLifetime, Is.EqualTo(TimeSpan.FromDays(1)));
         }
 
-        [Test]
-        public void Issuing_signs_the_claims_in_the_documented_form()
+        [TestCase(IssuerKey.MLDsa65, 3309)]
+        [TestCase(IssuerKey.ES256, 64)]
+        public void Issuing_signs_the_claims_in_the_documented_form(string algorithm, int signatureSize)
         {
-            var set = Wildcard("/t-test1");
+            var set = Wildcard("/t-test1", algorithm);
 
             var token = set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://app1.example.com/")], Origin = "app1", Tunnels = 5 }, Now);
 
             var parts = token.Jwt.Split('.');
-            Assert.That(Base64UrlEncoder.Decode(parts[0]), Is.EqualTo($$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{set.Keys[0].KeyId}}"}"""));
+            Assert.That(Base64UrlEncoder.Decode(parts[0]), Is.EqualTo($$"""{"alg":"{{algorithm}}","typ":"webhop+jwt","kid":"{{set.Keys[0].KeyId}}"}"""));
             Assert.That(Base64UrlEncoder.Decode(parts[1]), Is.EqualTo(
                 $$"""{"iss":"{{set.Issuer}}","sub":"app1","aud":"https://app1.example.com/","ept":"/t-test1","tun":5,"iat":1795046400,"exp":1797638400,"jti":"{{token.Id}}"}"""));
-            Assert.That(Base64UrlEncoder.DecodeBytes(parts[2]), Has.Length.EqualTo(64));
+            Assert.That(Base64UrlEncoder.DecodeBytes(parts[2]), Has.Length.EqualTo(signatureSize));
             Assert.That(token.Value, Does.StartWith("wh_eyJ"));
         }
 
@@ -251,6 +255,6 @@ namespace WebHop.Tests.Core
             Assert.That(set.Keys.Single().CanSign, Is.True);
         }
 
-        private static string TestKeysToken() => WebHop.Tests.Infrastructure.TestKeys.Token();
+        private static string TestKeysToken() => TestKeys.Token();
     }
 }

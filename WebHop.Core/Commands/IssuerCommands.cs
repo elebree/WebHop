@@ -9,7 +9,7 @@ namespace WebHop.Core.Commands
     /// </summary>
     internal sealed class IssuerCommands(string tool, KeySetStore store, TextWriter output, TextWriter error, Func<DateTimeOffset> clock)
     {
-        public static readonly HashSet<string> ValueFlags = ["origin", "lifetime", "max-lifetime", "tunnels", "ept", "allow", "set"];
+        public static readonly HashSet<string> ValueFlags = ["origin", "lifetime", "max-lifetime", "tunnels", "ept", "allow", "set", "alg"];
         public static readonly HashSet<string> BoolFlags = ["help", "relative", "all"];
 
         /// <summary>The commands as the tools run them: the user's own directory, the console, the clock.</summary>
@@ -70,10 +70,11 @@ namespace WebHop.Core.Commands
             if (endpoint is not null && !OriginToken.IsValidEndpoint(endpoint))
                 throw new CliException($"--ept must be a path such as /t-7f3k9q, without a trailing slash, not `{endpoint}`.");
 
+            var algorithm = Algorithm(parsed);
             KeySet set;
             try
             {
-                set = KeySet.Create(allow, endpoint, Duration(parsed, "lifetime"), Duration(parsed, "max-lifetime"));
+                set = KeySet.Create(allow, endpoint, Duration(parsed, "lifetime"), Duration(parsed, "max-lifetime"), algorithm);
             }
             catch (ArgumentException ex)
             {
@@ -98,7 +99,7 @@ namespace WebHop.Core.Commands
                 throw new CliException($"Cannot write {path}: {ex.Message}");
             }
 
-            error.WriteLine($"Created the key set for {host} in {Path.GetFullPath(path)}.");
+            error.WriteLine($"Created the key set for {host} in {Path.GetFullPath(path)}, with an {algorithm} key.");
             error.WriteLine("Keep the file private: whoever has it can issue tokens for the gateway.");
             error.WriteLine($"Set this on the gateway as {Constants.KeySetEnvironmentVariable}:");
             output.WriteLine(set.Encode());
@@ -126,7 +127,7 @@ namespace WebHop.Core.Commands
                     output.WriteLine($"  allow    {string.Join(", ", set.Allow)}");
                     output.WriteLine($"  ept      {set.Endpoint}");
                     foreach (var key in set.Keys)
-                        output.WriteLine($"  key      {key.KeyId} {(key == signing ? "(signs)" : key.Retired is { } r ? $"(verifies, retired {Date(r)})" : "(verifies)")}");
+                        output.WriteLine($"  key      {key.KeyId} {key.Algorithm} {(key == signing ? "(signs)" : key.Retired is { } r ? $"(verifies, retired {Date(r)})" : "(verifies)")}");
                     output.WriteLine($"  tokens   {live} not expired");
                 }
                 catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
@@ -147,13 +148,15 @@ namespace WebHop.Core.Commands
         private int Rotate(string argument, CliArgs parsed)
         {
             var (path, set) = Load(argument, parsed);
+            var algorithm = Algorithm(parsed);
             var old = set.SigningKey;
-            set.Rotate(clock());
+            set.Rotate(clock(), algorithm);
             Save(path, set);
 
+            var added = set.SigningKey!;
             error.WriteLine(old is null
-                ? $"Added key {set.SigningKey!.KeyId} to {path}."
-                : $"Added key {set.SigningKey!.KeyId} to {path}; key {old.KeyId} only verifies now, until its tokens have expired.");
+                ? $"Added {added.Algorithm} key {added.KeyId} to {path}."
+                : $"Added {added.Algorithm} key {added.KeyId} to {path}; {old.Algorithm} key {old.KeyId} only verifies now, until its tokens have expired.");
             error.WriteLine($"Deploy the new public set on the gateway as {Constants.KeySetEnvironmentVariable}:");
             output.WriteLine(set.Encode());
             return 0;
@@ -397,6 +400,12 @@ namespace WebHop.Core.Commands
             }
         }
 
+        /// <summary>--alg, in any case, or the default.</summary>
+        private static string Algorithm(CliArgs parsed) =>
+            parsed.Get("alg") is not { } value ? IssuerKey.DefaultAlgorithm
+            : IssuerKey.Algorithms.FirstOrDefault(a => a.Equals(value, StringComparison.OrdinalIgnoreCase))
+                ?? throw new CliException($"--alg must be {string.Join(" or ", IssuerKey.Algorithms)}, not `{value}`.");
+
         private static TimeSpan? Duration(CliArgs parsed, string flag) =>
             parsed.Get(flag) is { } value
                 ? Durations.TryParse(value, out var duration) ? duration : throw new CliException($"--{flag} takes a number and a unit, such as 30m, 12h or 7d, not `{value}`.")
@@ -426,8 +435,10 @@ namespace WebHop.Core.Commands
               {tool} issuer init webhop.example.com
               {tool} issuer init *.example.com --ept /t-7f3k9q
               {tool} issuer init example.com/api/v1 --allow /frontend/
+              {tool} issuer rotate *.example.com --alg ES256
 
             FLAGS:
+              --alg string            the new key's algorithm: {string.Join(" or ", IssuerKey.Algorithms)} (default {IssuerKey.DefaultAlgorithm})
               --allow string          more hosts or paths tokens may claim (repeat or comma-separate)
               --ept string            the tunnel endpoint (default {Constants.DefaultWebHopEndpoint})
               --lifetime duration     how long tokens are valid by default (default 30d)
