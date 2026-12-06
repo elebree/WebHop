@@ -26,8 +26,12 @@
     <ProjectReference Include="..\WebHop.Core\WebHop.Core.csproj" />
     <ProjectReference Include="..\WebHop.Origin\WebHop.Origin.csproj" />
     <ProjectReference Include="..\WebHop.Gateway\WebHop.Gateway.csproj" />
-    <ProjectReference Include="..\WebHop.Gateway.Host\WebHop.Gateway.Host.csproj" />
     <ProjectReference Include="..\WebHop.CLI\WebHop.CLI.csproj" />
+  </ItemGroup>
+
+  <!-- The deployable host targets net10.0 alone; on other targets the tests' gateway goes without its error pages -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <ProjectReference Include="..\WebHop.Gateway.Host\WebHop.Gateway.Host.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -37,8 +37,13 @@ namespace WebHop.Tests.Infrastructure
             if (maxWebSockets is { } max)
                 args.Add($"--WebHop:MaxWebSockets={max}");
 
+#if NET10_0_OR_GREATER
             // Mirror the deployable host, including its branded error pages
             var app = GatewayApp.Create([.. args], a => a.UseWebHopErrorPages());
+#else
+            // The deployable host, and with it its error pages, is net10.0 only
+            var app = GatewayApp.Create([.. args]);
+#endif
             await app.StartAsync();
             return new TestGateway(app, app.Urls.Single());
         }

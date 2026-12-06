@@ -25,7 +25,7 @@ Publish the host from the repository root (needs the .NET 10 SDK):
 dotnet publish WebHop.Gateway.Host -c Release -o gateway
 ```
 
-Deploy the `gateway` folder to a web app on .NET 9, with Visual Studio's Publish, `az webapp deploy` or any other way. In the web app's configuration:
+Deploy the `gateway` folder to a web app on .NET 10, with Visual Studio's Publish, `az webapp deploy` or any other way. In the web app's configuration:
 
 - enable **WebSockets**;
 - add `WEBHOP_KEYSET` as an application setting, with the public set from `webhop issuer init <your-app>.azurewebsites.net`;
@@ -35,12 +35,12 @@ Deploy the `gateway` folder to a web app on .NET 9, with Visual Studio's Publish
 
 From the repository root, after `az login`. Pick your own names for the resource group, plan and app; the app name becomes the `<your-app>.azurewebsites.net` host name, so it must be globally unique.
 
-1. Create a Windows web app on .NET 9. `web.config` only applies on Windows, where it lets IIS pass URLs the gateway must forward:
+1. Create a Windows web app on .NET 10. `web.config` only applies on Windows, where it lets IIS pass URLs the gateway must forward:
 
    ```sh
    az group create --name webhop-rg --location westeurope
    az appservice plan create --name webhop-plan --resource-group webhop-rg --sku B1
-   az webapp create --name <your-app> --resource-group webhop-rg --plan webhop-plan --runtime "dotnet:9"
+   az webapp create --name <your-app> --resource-group webhop-rg --plan webhop-plan --runtime "dotnet:10"
    ```
 
 2. Enable WebSockets and Always on, require HTTPS, and set the public key set:

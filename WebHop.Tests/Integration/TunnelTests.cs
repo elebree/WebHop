@@ -51,6 +51,8 @@ namespace WebHop.Tests.Integration
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable));
         }
 
+#if NET10_0_OR_GREATER
+        // The error pages come with the deployable host, which is net10.0 only
         [Test]
         public async Task A_gateway_error_is_a_branded_html_page()
         {
@@ -64,6 +66,7 @@ namespace WebHop.Tests.Integration
             Assert.That(body, Does.Contain("WebHop"));
             Assert.That(body, Does.Contain("503"));
         }
+#endif
 
         [Test]
         public async Task The_app_sees_the_visitors_request_details_not_the_tunnels()
