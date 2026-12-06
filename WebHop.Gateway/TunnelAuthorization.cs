@@ -86,7 +86,7 @@ namespace WebHop.Gateway
 
             // Whoever holds a private key can issue tokens: it stays with the issuer
             if (set.IsPrivate)
-                throw new GatewayConfigurationException($"{source} holds a private key (d). Deploy the public set that `webhop issuer public` prints; the private one stays with the issuer.");
+                throw new GatewayConfigurationException($"{source} holds a private key (priv or d). Deploy the public set that `webhop issuer public` prints; the private one stays with the issuer.");
             return set;
         }
 

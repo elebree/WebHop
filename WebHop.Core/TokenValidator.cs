@@ -10,19 +10,23 @@ namespace WebHop.Core
     /// </summary>
     /// <remarks>
     /// A token is <c>wh_</c> and a compact JWS (RFC 7515) of exactly one shape: header
-    /// <c>{"alg":"ES256","typ":"webhop+jwt","kid":…}</c>, the claims, and a 64-byte ES256 signature by the set's
-    /// key named by <c>kid</c>. The algorithm is fixed, never the token's choice, which closes JWT's algorithm
-    /// confusion (<c>none</c>, or a public key used as an HMAC secret); keys a header carries (<c>jwk</c>,
-    /// <c>jku</c>, <c>x5c</c>, <c>x5u</c>) are ignored, and a header with <c>crit</c> is refused, as the gateway
-    /// knows no extension. Checks before the signature only ever refuse; nothing a token says admits it until its
-    /// signature verifies.
+    /// <c>{"alg":…,"typ":"webhop+jwt","kid":…}</c>, the claims, and a signature by the set's key named by
+    /// <c>kid</c>, with that key's algorithm: ML-DSA-65 (3309 bytes) or ES256 (64 bytes). The header's <c>alg</c>
+    /// must be the key's: the algorithm is never the token's choice, which closes JWT's algorithm confusion
+    /// (<c>none</c>, a public key used as an HMAC secret, or one algorithm's signature checked as another's). Keys a
+    /// header carries (<c>jwk</c>, <c>jku</c>, <c>x5c</c>, <c>x5u</c>) are ignored, and a header with <c>crit</c> is
+    /// refused, as the gateway knows no extension. Checks before the signature only ever refuse; nothing a token says
+    /// admits it until its signature verifies.
     /// </remarks>
     public sealed class TokenValidator
     {
         /// <summary>How far clocks may differ, for <c>iat</c>, <c>nbf</c> and <c>exp</c>.</summary>
         public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
 
-        /// <summary>The longest token read, prefix included, so a huge one costs nothing; real ones are well under 1 KB.</summary>
+        /// <summary>
+        /// The longest token read, prefix included, so a huge one costs nothing; real ones are about 5 KB with
+        /// ML-DSA-65 and under 1 KB with ES256.
+        /// </summary>
         public const int MaxTokenLength = 16 * 1024;
 
         private readonly Dictionary<string, IssuerKey> keysById;
@@ -58,8 +62,6 @@ namespace WebHop.Core
 
             if (ReadHeader(parts[0], out var header) is { } headerError)
                 return new TokenValidation(claims, headerError);
-            if (header.Algorithm != IssuerKey.Algorithm)
-                return new TokenValidation(claims, $"its algorithm (alg) is not {IssuerKey.Algorithm}");
             if (header.Type != Constants.TokenType)
                 return new TokenValidation(claims, $"its typ is not {Constants.TokenType}");
             if (claims is null)
@@ -68,10 +70,13 @@ namespace WebHop.Core
                 return new TokenValidation(claims, "another issuer made it (iss)");
             if (header.KeyId is null || !keysById.TryGetValue(header.KeyId, out var key))
                 return new TokenValidation(claims, "no key of the set signed it (kid)");
+            // The key decides the algorithm; the header must agree with it, exactly
+            if (header.Algorithm != key.Algorithm)
+                return new TokenValidation(claims, $"its algorithm (alg) is not its key's, {key.Algorithm}");
 
             // The signature covers the header and payload exactly as they arrived
-            if (!Base64UrlText.TryDecode(parts[2], out var signature) || signature.Length != IssuerKey.SignatureSize)
-                return new TokenValidation(claims, $"its signature is not {IssuerKey.SignatureSize} bytes of base64url");
+            if (!Base64UrlText.TryDecode(parts[2], out var signature) || signature.Length != key.SignatureSize)
+                return new TokenValidation(claims, $"its signature is not {key.SignatureSize} bytes of base64url");
             if (!key.Verify(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), signature))
                 return new TokenValidation(claims, "its signature doesn't verify");
 

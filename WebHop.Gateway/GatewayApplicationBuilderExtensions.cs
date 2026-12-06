@@ -27,7 +27,7 @@ namespace Microsoft.AspNetCore.Builder
             // Nobody can read the encoded form, so say what was loaded
             var keys = authorization.Keys;
             logger.LogInformation("Accepting tunnels at {Endpoint} with tokens of issuer {Issuer}, keys {Keys}, serving within {Allow}",
-                keys.Endpoint, keys.Issuer, string.Join(", ", keys.Keys.Select(k => k.KeyId)), string.Join(", ", keys.Allow));
+                keys.Endpoint, keys.Issuer, string.Join(", ", keys.Keys.Select(k => $"{k.KeyId} ({k.Algorithm})")), string.Join(", ", keys.Allow));
 
             // How many tunnels one origin may keep open, from the host's WebSocket budget (0 = unlimited)
             var maxConnectionsPerOrigin = WebSocketBudget.PerOriginCap(services.GetRequiredService<IConfiguration>());

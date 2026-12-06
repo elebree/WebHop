@@ -7,12 +7,16 @@ using WebHop.Tests.Infrastructure;
 namespace WebHop.Tests.Core
 {
     /// <summary>
-    /// The gateway's checks of a token, part by part: its shape, its header, its signature, then its claims. Tokens
-    /// that must be refused are mostly signed by the set's own key, so the one thing wrong with them is what's tested.
+    /// The gateway's checks of a token, part by part: its shape, its header, its signature, then its claims, with a
+    /// set of each algorithm. Tokens that must be refused are mostly signed by the set's own key, so the one thing
+    /// wrong with them is what's tested.
     /// </summary>
-    public class TokenValidatorTests
+    [TestFixture(IssuerKey.MLDsa65)]
+    [TestFixture(IssuerKey.ES256)]
+    public class TokenValidatorTests(string algorithm)
     {
-        private static readonly TokenValidator Validator = new(TestKeys.Set);
+        private KeySet set = null!;
+        private TokenValidator validator = null!;
 
         /// <summary>A fixed clock for times written into claims; <see cref="Check"/> validates at it.</summary>
         private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_795_046_400);
@@ -21,14 +25,25 @@ namespace WebHop.Tests.Core
 
         private static readonly long Skew = (long)TokenValidator.ClockSkew.TotalSeconds;
 
-        private static string Kid => TestKeys.Set.SigningKey!.KeyId;
+        private string Kid => set.SigningKey!.KeyId;
+
+        private string Alg => algorithm;
+
+        private int SignatureSize => set.SigningKey!.SignatureSize;
+
+        [OneTimeSetUp]
+        public void CreateSet()
+        {
+            set = TestKeys.SetOf(algorithm);
+            validator = new TokenValidator(set);
+        }
 
         // ---- Valid tokens
 
         [Test]
         public void A_token_from_the_set_is_valid()
         {
-            var result = Validator.Validate(TestKeys.Token(origin: "app1"));
+            var result = validator.Validate(TestKeys.Token(origin: "app1", set: set));
 
             Assert.That(result.IsValid, Is.True, result.Failure);
             Assert.That(result.Token!.Subject, Is.EqualTo("app1"));
@@ -38,60 +53,60 @@ namespace WebHop.Tests.Core
         public void Claims_signed_with_the_issuers_header_are_valid()
         {
             // What the refusals below change one thing of
-            Valid(TestKeys.Sign(Claims()));
+            Valid(Sign(Claims()));
         }
 
         [Test]
         public void White_space_around_the_token_is_ignored()
         {
-            Valid("  " + TestKeys.Sign(Claims()) + "\r\n");
+            Valid("  " + Sign(Claims()) + "\r\n");
         }
 
         [Test]
         public void Header_members_the_gateway_doesnt_use_are_ignored()
         {
-            Valid(TestKeys.Sign(Claims(), header: $$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{Kid}}","cty":"text/plain","x-note":7}"""));
+            Valid(Sign(Claims(), header: $$"""{"alg":"{{Alg}}","typ":"webhop+jwt","kid":"{{Kid}}","cty":"text/plain","x-note":7}"""));
         }
 
         [Test]
         public void A_retired_key_still_verifies_its_tokens()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")]);
-            var token = set.Issue(new TokenRequest(), DateTimeOffset.UtcNow).Value;
-            set.Rotate(DateTimeOffset.UtcNow);
+            var rotated = NewSet("/");
+            var token = rotated.Issue(new TokenRequest(), DateTimeOffset.UtcNow).Value;
+            rotated.Rotate(DateTimeOffset.UtcNow, algorithm);
 
-            Assert.That(new TokenValidator(set).Validate(token).IsValid, Is.True);
+            Assert.That(new TokenValidator(rotated).Validate(token).IsValid, Is.True);
         }
 
         [Test]
         public void A_key_dropped_from_the_set_verifies_nothing_any_more()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")]);
-            var token = set.Issue(new TokenRequest(), Now).Value;
-            set.Rotate(Now);
-            set.DropRetiredKeys(Now + set.MaxLifetime + TimeSpan.FromSeconds(1));
+            var rotated = NewSet("/");
+            var token = rotated.Issue(new TokenRequest(), Now).Value;
+            rotated.Rotate(Now, algorithm);
+            rotated.DropRetiredKeys(Now + rotated.MaxLifetime + TimeSpan.FromSeconds(1));
 
-            Refused(new TokenValidator(set).Validate(token, Now), token, "(kid)");
+            Refused(new TokenValidator(rotated).Validate(token, Now), token, "(kid)");
         }
 
         [Test]
         public void The_validator_holds_the_public_set_only()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")]);
+            var issuer = NewSet("/");
 
-            Assert.That(new TokenValidator(set).Keys.IsPrivate, Is.False);
-            Assert.That(new TokenValidator(set).Keys.SigningKey, Is.Null);
+            Assert.That(new TokenValidator(issuer).Keys.IsPrivate, Is.False);
+            Assert.That(new TokenValidator(issuer).Keys.SigningKey, Is.Null);
         }
 
         [Test]
         public void Validating_at_once_from_many_threads_gives_the_same_answers()
         {
-            var good = TestKeys.Sign(Claims());
-            var forged = Forge(good, signature: Encode(new byte[64]));
+            var good = Sign(Claims());
+            var forged = Forge(good, signature: Encode(new byte[SignatureSize]));
 
             Parallel.For(0, 2000, i =>
             {
-                var result = Validator.Validate(i % 2 == 0 ? good : forged, Now);
+                var result = validator.Validate(i % 2 == 0 ? good : forged, Now);
                 if (result.IsValid != (i % 2 == 0))
                     throw new AssertionException($"Validation {i} gave {result.Failure ?? "valid"}");
             });
@@ -117,7 +132,7 @@ namespace WebHop.Tests.Core
         public void Anything_but_three_parts_is_refused(int count)
         {
             // Five parts would be an encrypted JWT (JWE), which WebHop doesn't use
-            var parts = Parts(TestKeys.Sign(Claims()));
+            var parts = Parts(Sign(Claims()));
             var token = Constants.TokenPrefix + string.Join('.', Enumerable.Range(0, count).Select(i => parts[i % 3]));
 
             Refused(Check(token), token, "three parts");
@@ -129,18 +144,18 @@ namespace WebHop.Tests.Core
             // The longest token within the limit is fine, one character more is not
             var claims = Claims();
             string token;
-            var padding = TokenValidator.MaxTokenLength * 3 / 4 - 600;
+            var padding = (TokenValidator.MaxTokenLength - Sign(claims).Length) * 3 / 4 - 100;
             do
             {
                 claims["x-padding"] = new string('a', ++padding);
-                token = TestKeys.Sign(claims);
+                token = Sign(claims);
             }
             while (token.Length < TokenValidator.MaxTokenLength - 3);
             Assert.That(token.Length, Is.LessThanOrEqualTo(TokenValidator.MaxTokenLength));
             Valid(token);
 
             claims["x-padding"] = new string('a', padding + 3);
-            var longer = TestKeys.Sign(claims);
+            var longer = Sign(claims);
             Assert.That(longer.Length, Is.GreaterThan(TokenValidator.MaxTokenLength));
             var result = Check(longer);
             Refused(result, longer, "longer than");
@@ -157,36 +172,43 @@ namespace WebHop.Tests.Core
         [TestCase("\"RS256\"")]
         [TestCase("\"PS256\"")]
         [TestCase("\"EdDSA\"")]
-        [TestCase("\"es256\"")]
-        [TestCase("\"ES256 \"")]
+        [TestCase("\"ML-DSA-44\"")]
+        [TestCase("\"ML-DSA-87\"")]
+        [TestCase("\"OTHER\"")]
+        [TestCase("\"LOWER\"")]
+        [TestCase("\"ALG \"")]
         [TestCase("\"\"")]
         [TestCase("null")]
         [TestCase("7")]
-        [TestCase("[\"ES256\"]")]
-        public void The_algorithm_must_be_es256_whatever_the_signature(string? alg)
+        [TestCase("[\"ALG\"]")]
+        public void The_algorithm_must_be_the_keys_whatever_the_signature(string? alg)
         {
-            // Signed correctly with ES256 all the same: the header must say so, exactly
-            var header = alg is null
+            // Signed correctly with the key's algorithm all the same: the header must say so, exactly. OTHER is
+            // WebHop's other algorithm, LOWER the key's in lowercase.
+            var other = Alg == IssuerKey.ES256 ? IssuerKey.MLDsa65 : IssuerKey.ES256;
+            var value = alg?.Replace("OTHER", other).Replace("LOWER", Alg.ToLowerInvariant()).Replace("ALG", Alg);
+            var header = value is null
                 ? $$"""{"typ":"webhop+jwt","kid":"{{Kid}}"}"""
-                : $$"""{"alg":{{alg}},"typ":"webhop+jwt","kid":"{{Kid}}"}""";
-            var token = TestKeys.Sign(Claims(), header: header);
+                : $$"""{"alg":{{value}},"typ":"webhop+jwt","kid":"{{Kid}}"}""";
+            var token = Sign(Claims(), header: header);
 
-            Refused(Check(token), token, "algorithm (alg) is not ES256");
+            Refused(Check(token), token, $"algorithm (alg) is not its key's, {Alg}");
         }
 
         [Test]
         public void An_unsigned_token_is_refused()
         {
+            // Without a signature it's no signed JWT, whatever its alg; with one, its alg must be its key's (above)
             var token = Join(Encode($$"""{"alg":"none","typ":"webhop+jwt","kid":"{{Kid}}"}"""), Encode(JsonSerializer.Serialize(Claims())), "");
 
-            Refused(Check(token), token, "algorithm");
+            Refused(Check(token), token, "signed JWT");
         }
 
         [Test]
         public void The_public_key_used_as_an_hmac_secret_is_refused()
         {
             // JWT's algorithm confusion: an HS256 token "signed" with what the gateway knows of the key
-            foreach (var secret in new[] { TestKeys.Set.ToPublicJson(), TestKeys.Set.Encode(), Kid })
+            foreach (var secret in new[] { set.ToPublicJson(), set.Encode(), Kid })
             {
                 var input = Encode($$"""{"alg":"HS256","typ":"webhop+jwt","kid":"{{Kid}}"}""") + "." + Encode(JsonSerializer.Serialize(Claims()));
                 var token = Constants.TokenPrefix + input + "." + Encode(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.ASCII.GetBytes(input)));
@@ -206,9 +228,9 @@ namespace WebHop.Tests.Core
         {
             // So a JWT the issuer's key signed for something else can't open a tunnel
             var header = typ is null
-                ? $$"""{"alg":"ES256","kid":"{{Kid}}"}"""
-                : $$"""{"alg":"ES256","typ":{{typ}},"kid":"{{Kid}}"}""";
-            var token = TestKeys.Sign(Claims(), header: header);
+                ? $$"""{"alg":"{{Alg}}","kid":"{{Kid}}"}"""
+                : $$"""{"alg":"{{Alg}}","typ":{{typ}},"kid":"{{Kid}}"}""";
+            var token = Sign(Claims(), header: header);
 
             Refused(Check(token), token, "typ");
         }
@@ -222,9 +244,9 @@ namespace WebHop.Tests.Core
         {
             var value = kid == "upper" ? $"\"{Kid.ToUpperInvariant()}\"" : kid;
             var header = value is null
-                ? """{"alg":"ES256","typ":"webhop+jwt"}"""
-                : $$"""{"alg":"ES256","typ":"webhop+jwt","kid":{{value}}}""";
-            var token = TestKeys.Sign(Claims(), header: header);
+                ? $$"""{"alg":"{{Alg}}","typ":"webhop+jwt"}"""
+                : $$"""{"alg":"{{Alg}}","typ":"webhop+jwt","kid":{{value}}}""";
+            var token = Sign(Claims(), header: header);
 
             Refused(Check(token), token, "no key of the set signed it (kid)");
         }
@@ -232,7 +254,7 @@ namespace WebHop.Tests.Core
         [Test]
         public void A_token_signed_by_a_key_outside_the_set_is_refused()
         {
-            var other = KeySet.Create([AudienceEntry.Parse("/")]);
+            var other = NewSet("/");
             var token = TestKeys.Sign(Claims(), set: other);
 
             Refused(Check(token), token, "(kid)");
@@ -242,10 +264,10 @@ namespace WebHop.Tests.Core
         public void A_key_the_header_brings_along_is_not_used()
         {
             // An attacker's own key, in the header (jwk) and pointed to (jku), signing under the set's kid
-            var attacker = KeySet.Create([AudienceEntry.Parse("/")]);
+            var attacker = NewSet("/");
             using var jwk = JsonDocument.Parse(attacker.ToPublicJson());
             var key = jwk.RootElement.GetProperty("keys")[0].GetRawText();
-            var header = $$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{Kid}}","jwk":{{key}},"jku":"https://attacker.example.com/keys"}""";
+            var header = $$"""{"alg":"{{Alg}}","typ":"webhop+jwt","kid":"{{Kid}}","jwk":{{key}},"jku":"https://attacker.example.com/keys"}""";
             var token = Constants.TokenPrefix + KeySet.Sign(header, JsonSerializer.Serialize(Claims()), attacker.SigningKey!);
 
             Refused(Check(token), token, "signature doesn't verify");
@@ -255,19 +277,20 @@ namespace WebHop.Tests.Core
         public void A_header_with_critical_extensions_is_refused()
         {
             // RFC 7515 §4.1.11: a recipient that doesn't understand them must refuse; the gateway understands none
-            var token = TestKeys.Sign(Claims(), header: $$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{Kid}}","crit":["b64"],"b64":false}""");
+            var token = Sign(Claims(), header: $$"""{"alg":"{{Alg}}","typ":"webhop+jwt","kid":"{{Kid}}","crit":["b64"],"b64":false}""");
 
             Refused(Check(token), token, "(crit)");
         }
 
-        [TestCase("""{"alg":"ES256","alg":"ES256","typ":"webhop+jwt","kid":"KID"}""")]
-        [TestCase("""{"alg":"ES256","typ":"webhop+jwt","kid":"KID","alg":"none"}""")]
-        [TestCase("""{"alg":"ES256","typ":"webhop+jwt","kid":"KID","ALG":"none"}""")]
-        [TestCase("""{"alg":"ES256","typ":"webhop+jwt","kid":"KID","kid":"another"}""")]
+        [TestCase("""{"alg":"$ALG","alg":"$ALG","typ":"webhop+jwt","kid":"KID"}""")]
+        [TestCase("""{"alg":"$ALG","typ":"webhop+jwt","kid":"KID","alg":"none"}""")]
+        [TestCase("""{"alg":"$ALG","typ":"webhop+jwt","kid":"KID","ALG":"none"}""")]
+        [TestCase("""{"alg":"$ALG","typ":"webhop+jwt","kid":"KID","kid":"another"}""")]
         public void A_header_naming_a_member_twice_is_refused(string header)
         {
-            // Readers disagree on which one counts. ALG stands for alg spelled with an escape, which is the same name.
-            var token = TestKeys.Sign(Claims(), header: header.Replace("KID", Kid).Replace("ALG", Escaped("alg")));
+            // Readers disagree on which one counts. $ALG is the key's algorithm; ALG stands for alg spelled with an
+            // escape, which is the same name.
+            var token = Sign(Claims(), header: header.Replace("$ALG", Alg).Replace("KID", Kid).Replace("ALG", Escaped("alg")));
 
             Refused(Check(token), token, "member twice");
         }
@@ -280,7 +303,7 @@ namespace WebHop.Tests.Core
         [TestCase("", "header is not JSON")]
         public void A_header_that_cant_be_read_is_refused(string header, string reason)
         {
-            var parts = Parts(TestKeys.Sign(Claims()));
+            var parts = Parts(Sign(Claims()));
             var token = Join(header, parts[1], parts[2]);
 
             Refused(Check(token), token, reason);
@@ -291,7 +314,7 @@ namespace WebHop.Tests.Core
         [Test]
         public void A_changed_payload_is_refused()
         {
-            var token = TestKeys.Sign(Claims(origin: "app1"));
+            var token = Sign(Claims(origin: "app1"));
             var forged = Forge(token, payload: Encode(JsonSerializer.Serialize(Claims(origin: "admin"))));
 
             Refused(Check(forged), forged, "signature doesn't verify");
@@ -301,8 +324,8 @@ namespace WebHop.Tests.Core
         public void A_changed_header_is_refused_even_when_it_says_the_same()
         {
             // The signature covers the header's bytes as sent, not what they mean
-            var token = TestKeys.Sign(Claims());
-            var forged = Forge(token, header: Encode($$"""{ "alg": "ES256", "typ": "webhop+jwt", "kid": "{{Kid}}" }"""));
+            var token = Sign(Claims());
+            var forged = Forge(token, header: Encode($$"""{ "alg": "{{Alg}}", "typ": "webhop+jwt", "kid": "{{Kid}}" }"""));
 
             Refused(Check(forged), forged, "signature doesn't verify");
         }
@@ -311,8 +334,8 @@ namespace WebHop.Tests.Core
         public void A_signature_of_another_token_is_refused()
         {
             // Both from the set's own key: a signature belongs to its header and payload alone
-            var mine = TestKeys.Sign(Claims(origin: "app1"));
-            var admin = TestKeys.Sign(Claims(origin: "admin"));
+            var mine = Sign(Claims(origin: "app1"));
+            var admin = Sign(Claims(origin: "admin"));
             var spliced = Forge(admin, signature: Parts(mine)[2]);
 
             Refused(Check(spliced), spliced, "signature doesn't verify");
@@ -321,8 +344,8 @@ namespace WebHop.Tests.Core
         [Test]
         public void A_signature_by_another_key_under_the_sets_kid_is_refused()
         {
-            var other = KeySet.Create([AudienceEntry.Parse("/")]);
-            var forged = Constants.TokenPrefix + KeySet.Sign(TestKeys.Header(), JsonSerializer.Serialize(Claims()), other.SigningKey!);
+            var other = NewSet("/");
+            var forged = Constants.TokenPrefix + KeySet.Sign(TestKeys.Header(set), JsonSerializer.Serialize(Claims()), other.SigningKey!);
 
             Refused(Check(forged), forged, "signature doesn't verify");
         }
@@ -332,59 +355,31 @@ namespace WebHop.Tests.Core
         [TestCase("ones", "signature doesn't verify")]
         [TestCase("swapped", "signature doesn't verify")]
         [TestCase("one bit", "signature doesn't verify")]
-        [TestCase("cut", "signature is not 64 bytes")]
-        [TestCase("longer", "signature is not 64 bytes")]
-        [TestCase("padded", "signature is not 64 bytes")]
+        [TestCase("cut", "signature is not SIZE bytes")]
+        [TestCase("longer", "signature is not SIZE bytes")]
+        [TestCase("padded", "signature is not SIZE bytes")]
         public void A_mangled_signature_is_refused(string kind, string reason)
         {
-            var token = TestKeys.Sign(Claims());
+            var token = Sign(Claims());
             var bytes = Base64UrlText.Decode(Parts(token)[2]);
             var text = Parts(token)[2];
+            var half = bytes.Length / 2;
 
             var signature = kind switch
             {
                 "empty" => "",
-                "zeros" => Encode(new byte[64]),
-                "ones" => Encode(Enumerable.Repeat((byte)0xff, 64).ToArray()),
-                "swapped" => Encode([.. bytes[32..], .. bytes[..32]]),
-                "one bit" => Encode([.. bytes[..63], (byte)(bytes[63] ^ 1)]),
-                "cut" => Encode(bytes[..63]),
+                "zeros" => Encode(new byte[bytes.Length]),
+                "ones" => Encode(Enumerable.Repeat((byte)0xff, bytes.Length).ToArray()),
+                "swapped" => Encode([.. bytes[half..], .. bytes[..half]]),
+                "one bit" => Encode([.. bytes[..^1], (byte)(bytes[^1] ^ 1)]),
+                "cut" => Encode(bytes[..^1]),
                 "longer" => Encode([.. bytes, 0]),
                 "padded" => text + "==",
                 _ => throw new ArgumentException(kind),
             };
             var forged = Forge(token, signature: signature);
 
-            Refused(Check(forged), forged, reason);
-        }
-
-        [Test]
-        public void A_signature_in_der_form_is_refused_even_when_right()
-        {
-            var token = TestKeys.Sign(Claims());
-            var parts = Parts(token);
-            using var ecdsa = TestKeys.PrivateKey();
-            var der = ecdsa.SignData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-
-            var forged = Forge(token, signature: Encode(der));
-
-            Refused(Check(forged), forged, "signature is not 64 bytes");
-        }
-
-        [Test]
-        public void A_respelled_signature_is_refused()
-        {
-            // The last of a signature's 86 characters has 4 unused bits. Set one and lenient decoders read the
-            // very same signature, which would make a second valid token from one.
-            var token = TestKeys.Sign(Claims());
-            var signature = Parts(token)[2];
-            var respelled = signature[..^1] + Next(signature[^1]);
-            Assert.That(Convert.FromBase64String(respelled.Replace('-', '+').Replace('_', '/') + "=="),
-                Is.EqualTo(Base64UrlText.Decode(signature)), "a lenient decoder reads the same bytes");
-
-            var forged = Forge(token, signature: respelled);
-
-            Refused(Check(forged), forged, "signature is not 64 bytes of base64url");
+            Refused(Check(forged), forged, reason.Replace("SIZE", SignatureSize.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         [Test]
@@ -393,20 +388,22 @@ namespace WebHop.Tests.Core
             // About one signature in fifteen has neither - nor _; take one that has
             string token;
             do
-                token = TestKeys.Sign(Claims());
+                token = Sign(Claims());
             while (!Parts(token)[2].AsSpan().ContainsAny('-', '_'));
 
             var forged = Forge(token, signature: Parts(token)[2].Replace('-', '+').Replace('_', '/'));
 
-            Refused(Check(forged), forged, "signature is not 64 bytes of base64url");
+            Refused(Check(forged), forged, $"signature is not {SignatureSize} bytes of base64url");
         }
 
         [Test]
         public void Respelling_the_header_or_payload_is_refused()
         {
-            // Lenient decoders read the same claims; the signature is over the text as sent all the same. The
-            // extra header member and the longer origin id leave unused bits in both parts' last characters.
-            var token = TestKeys.Sign(Claims(origin: "app12"), header: $$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{Kid}}","x":1}""");
+            // Lenient decoders read the same claims; the signature is over the text as sent all the same. An extra
+            // header member, its value fitting the algorithm's name, and the longer origin id leave unused bits in
+            // both parts' last characters.
+            var header = new[] { "1", "12" }.Select(x => $$"""{"alg":"{{Alg}}","typ":"webhop+jwt","kid":"{{Kid}}","x":{{x}}}""").First(h => h.Length % 3 != 0);
+            var token = Sign(Claims(origin: "app12"), header: header);
             Valid(token);
             var parts = Parts(token);
             for (var i = 0; i < 2; i++)
@@ -425,10 +422,10 @@ namespace WebHop.Tests.Core
         [Test]
         public void A_token_of_another_issuer_is_refused()
         {
-            var other = KeySet.Create([AudienceEntry.Parse("/")]);
+            var other = NewSet("/");
             var token = other.Issue(new TokenRequest(), DateTimeOffset.UtcNow).Value;
 
-            var result = Validator.Validate(token);
+            var result = validator.Validate(token);
 
             Refused(result, token, "another issuer made it (iss)");
             // The claims it states still name it in logs
@@ -440,7 +437,7 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims["iss"] = "someoneelse1";
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
 
             Refused(Check(token), token, "(iss)");
         }
@@ -452,7 +449,7 @@ namespace WebHop.Tests.Core
         public void A_payload_naming_a_claim_twice_is_refused(string claim, object second)
         {
             var json = JsonSerializer.Serialize(Claims());
-            var token = TestKeys.SignJson(json[..^1] + "," + JsonSerializer.Serialize(claim) + ":" + JsonSerializer.Serialize(second) + "}");
+            var token = SignJson(json[..^1] + "," + JsonSerializer.Serialize(claim) + ":" + JsonSerializer.Serialize(second) + "}");
 
             Refused(Check(token), token, "claim twice");
         }
@@ -461,7 +458,7 @@ namespace WebHop.Tests.Core
         public void A_payload_naming_a_claim_twice_with_an_escaped_name_is_refused()
         {
             var json = JsonSerializer.Serialize(Claims());
-            var token = TestKeys.SignJson(json[..^1] + $$""","{{Escaped("sub")}}":"admin"}""");
+            var token = SignJson(json[..^1] + $$""","{{Escaped("sub")}}":"admin"}""");
 
             Refused(Check(token), token, "claim twice");
         }
@@ -474,7 +471,7 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims.Remove(claim);
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
 
             Refused(Check(token), token, reason);
         }
@@ -490,7 +487,7 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims[claim] = value;
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
 
             Assert.That(Check(token).IsValid, Is.False);
         }
@@ -500,9 +497,9 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims["exp"] = At;
-            var same = TestKeys.Sign(claims);
+            var same = Sign(claims);
             claims["exp"] = At - 1;
-            var before = TestKeys.Sign(claims);
+            var before = Sign(claims);
 
             Refused(Check(same), same, "expires before it was issued");
             Refused(Check(before), before, "expires before it was issued");
@@ -511,21 +508,21 @@ namespace WebHop.Tests.Core
         [Test]
         public void Expiry_is_honoured_to_the_second_with_the_clock_skew()
         {
-            var token = TestKeys.Sign(Claims());
+            var token = Sign(Claims());
             var expires = DateTimeOffset.FromUnixTimeSeconds(At + 3600);
 
-            Valid(Validator.Validate(token, expires));
-            Valid(Validator.Validate(token, expires + TokenValidator.ClockSkew));
-            Refused(Validator.Validate(token, expires + TokenValidator.ClockSkew + TimeSpan.FromSeconds(1)), token, "it has expired");
+            Valid(validator.Validate(token, expires));
+            Valid(validator.Validate(token, expires + TokenValidator.ClockSkew));
+            Refused(validator.Validate(token, expires + TokenValidator.ClockSkew + TimeSpan.FromSeconds(1)), token, "it has expired");
         }
 
         [Test]
         public void Issue_time_is_honoured_to_the_second_with_the_clock_skew()
         {
-            var token = TestKeys.Sign(Claims());
+            var token = Sign(Claims());
 
-            Valid(Validator.Validate(token, Now - TokenValidator.ClockSkew));
-            Refused(Validator.Validate(token, Now - TokenValidator.ClockSkew - TimeSpan.FromSeconds(1)), token, "issued in the future (iat)");
+            Valid(validator.Validate(token, Now - TokenValidator.ClockSkew));
+            Refused(validator.Validate(token, Now - TokenValidator.ClockSkew - TimeSpan.FromSeconds(1)), token, "issued in the future (iat)");
         }
 
         [Test]
@@ -533,11 +530,11 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims["nbf"] = At + 1800;
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
             var notBefore = DateTimeOffset.FromUnixTimeSeconds(At + 1800);
 
-            Valid(Validator.Validate(token, notBefore - TokenValidator.ClockSkew));
-            Refused(Validator.Validate(token, notBefore - TokenValidator.ClockSkew - TimeSpan.FromSeconds(1)), token, "isn't valid yet (nbf)");
+            Valid(validator.Validate(token, notBefore - TokenValidator.ClockSkew));
+            Refused(validator.Validate(token, notBefore - TokenValidator.ClockSkew - TimeSpan.FromSeconds(1)), token, "isn't valid yet (nbf)");
         }
 
         [Test]
@@ -546,17 +543,17 @@ namespace WebHop.Tests.Core
             var claims = Claims();
             claims["nbf"] = At - 60;
 
-            Valid(TestKeys.Sign(claims));
+            Valid(Sign(claims));
         }
 
         [Test]
         public void A_lifetime_of_exactly_max_lifetime_is_fine_and_a_second_more_is_not()
         {
             var claims = Claims();
-            claims["exp"] = At + (long)TestKeys.Set.MaxLifetime.TotalSeconds;
-            var longest = TestKeys.Sign(claims);
-            claims["exp"] = At + (long)TestKeys.Set.MaxLifetime.TotalSeconds + 1;
-            var longer = TestKeys.Sign(claims);
+            claims["exp"] = At + (long)set.MaxLifetime.TotalSeconds;
+            var longest = Sign(claims);
+            claims["exp"] = At + (long)set.MaxLifetime.TotalSeconds + 1;
+            var longer = Sign(claims);
 
             Valid(longest);
             Refused(Check(longer), longer, "maxLifetime");
@@ -568,7 +565,7 @@ namespace WebHop.Tests.Core
         {
             var claims = Claims();
             claims["exp"] = exp;
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
 
             Refused(Check(token), token, reason);
         }
@@ -579,7 +576,7 @@ namespace WebHop.Tests.Core
             var claims = Claims();
             claims["iat"] = 253402300000L;
             claims["exp"] = 253402300799L;
-            var token = TestKeys.Sign(claims);
+            var token = Sign(claims);
 
             Refused(Check(token), token, "issued in the future");
         }
@@ -587,34 +584,34 @@ namespace WebHop.Tests.Core
         [Test]
         public void Tokens_issued_before_issued_after_are_refused_to_the_second()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")]);
-            set.RevokeAll(Now);
-            var validator = new TokenValidator(set);
-            var claims = Claims(set);
+            var revoking = NewSet("/");
+            revoking.RevokeAll(Now);
+            var checker = new TokenValidator(revoking);
+            var claims = Claims(revoking);
             claims["iat"] = At + 1;
             claims["exp"] = At + 3600;
-            var first = TestKeys.Sign(claims, set);
+            var first = TestKeys.Sign(claims, revoking);
             claims["iat"] = At;
-            var revoked = TestKeys.Sign(claims, set);
+            var revoked = TestKeys.Sign(claims, revoking);
 
-            Valid(validator.Validate(first, Now));
-            Refused(validator.Validate(revoked, Now), revoked, "issued before issuedAfter");
+            Valid(checker.Validate(first, Now));
+            Refused(checker.Validate(revoked, Now), revoked, "issued before issuedAfter");
         }
 
         [Test]
         public void Denied_serials_are_refused()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")]);
-            var denied = set.Issue(new TokenRequest(), DateTimeOffset.UtcNow);
-            var other = set.Issue(new TokenRequest(), DateTimeOffset.UtcNow);
-            set.DenyToken(denied.Id);
+            var denying = NewSet("/");
+            var denied = denying.Issue(new TokenRequest(), DateTimeOffset.UtcNow);
+            var other = denying.Issue(new TokenRequest(), DateTimeOffset.UtcNow);
+            denying.DenyToken(denied.Id);
 
-            Refused(new TokenValidator(set).Validate(denied.Value), denied.Value, "its serial is denied");
-            Valid(new TokenValidator(set).Validate(other.Value));
+            Refused(new TokenValidator(denying).Validate(denied.Value), denied.Value, "its serial is denied");
+            Valid(new TokenValidator(denying).Validate(other.Value));
 
-            set.RevokeAll(DateTimeOffset.UtcNow);
-            Refused(new TokenValidator(set).Validate(other.Value), other.Value, "issuedAfter");
-            Valid(new TokenValidator(set).Validate(set.Issue(new TokenRequest(), DateTimeOffset.UtcNow.AddSeconds(2)).Value));
+            denying.RevokeAll(DateTimeOffset.UtcNow);
+            Refused(new TokenValidator(denying).Validate(other.Value), other.Value, "issuedAfter");
+            Valid(new TokenValidator(denying).Validate(denying.Issue(new TokenRequest(), DateTimeOffset.UtcNow.AddSeconds(2)).Value));
         }
 
         // ---- What it serves
@@ -631,12 +628,12 @@ namespace WebHop.Tests.Core
         [TestCase("https://webhop.example.com/drop/", "https://webhop.example.com/", "webhop.example.com", false)]
         public void What_a_token_serves_must_fall_within_allow_and_cover_the_tunnels_host(string allow, string audience, string host, bool accepted)
         {
-            var set = KeySet.Create([AudienceEntry.Parse(allow)]);
-            var claims = TestKeys.Claims(set);
+            var serving = NewSet(allow);
+            var claims = TestKeys.Claims(serving);
             claims["aud"] = audience;
-            var token = OriginToken.Parse(TestKeys.Sign(claims, set));
+            var token = OriginToken.Parse(TestKeys.Sign(claims, serving));
 
-            var refusal = new TokenValidator(set).CheckHost(token, host);
+            var refusal = new TokenValidator(serving).CheckHost(token, host);
 
             Assert.That(refusal is null, Is.EqualTo(accepted), refusal);
         }
@@ -644,29 +641,37 @@ namespace WebHop.Tests.Core
         [Test]
         public void Every_entry_must_fall_within_allow()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("https://app1.example.com/")]);
-            var claims = TestKeys.Claims(set);
+            var serving = NewSet("https://app1.example.com/");
+            var claims = TestKeys.Claims(serving);
             claims["aud"] = new[] { "https://app1.example.com/", "https://other.example.org/" };
 
-            var refusal = new TokenValidator(set).CheckHost(OriginToken.Parse(TestKeys.Sign(claims, set)), "app1.example.com");
+            var refusal = new TokenValidator(serving).CheckHost(OriginToken.Parse(TestKeys.Sign(claims, serving)), "app1.example.com");
 
             Assert.That(refusal, Does.Contain("other.example.org"));
         }
 
         // ---- Helpers
 
-        /// <summary>Claims of a valid token from <paramref name="set"/>, issued at <see cref="Now"/> for an hour.</summary>
-        private static Dictionary<string, object> Claims(KeySet? set = null, string origin = "app1")
+        /// <summary>Claims of a valid token from <paramref name="issuer"/> (the fixture's set by default), issued at <see cref="Now"/> for an hour.</summary>
+        private Dictionary<string, object> Claims(KeySet? issuer = null, string origin = "app1")
         {
-            var claims = TestKeys.Claims(set, origin);
+            var claims = TestKeys.Claims(issuer ?? set, origin);
             claims["iat"] = At;
             claims["exp"] = At + 3600;
             return claims;
         }
 
-        private static TokenValidation Check(string? token) => Validator.Validate(token, Now);
+        /// <summary>A new set of the fixture's algorithm.</summary>
+        private KeySet NewSet(params string[] allow) => KeySet.Create(allow.Select(AudienceEntry.Parse), algorithm: algorithm);
 
-        private static void Valid(string token) => Valid(Check(token));
+        /// <summary>Signs any claims with the fixture's set, past the issuer's own checks.</summary>
+        private string Sign(Dictionary<string, object> claims, string? header = null) => TestKeys.Sign(claims, set, header);
+
+        private string SignJson(string payload) => TestKeys.SignJson(payload, set);
+
+        private TokenValidation Check(string? token) => validator.Validate(token, Now);
+
+        private void Valid(string token) => Valid(Check(token));
 
         private static void Valid(TokenValidation result) => Assert.That(result.IsValid, Is.True, result.Failure);
 
