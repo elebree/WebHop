@@ -1,4 +1,6 @@
 <h1 align="center">
+  <img src="./assets/hopper.svg" alt="Hopper, the WebHop rabbit, peeking out of its burrow" width="160">
+  <br/>
   WebHop
 </h1>
 

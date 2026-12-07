@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="55 18 105 92" width="420" height="368">
+<svg xmlns="http://www.w3.org/2000/svg" width="1277" height="1232" viewBox="0 0 1277 1232">
   <defs>
-    <clipPath id="above-rim">
-      <path id="rim-clip" d="M55 0 H160 V96.6 H127.9 A21 3.8 0 0 1 85.9 96.6 H55 Z" />
+    <clipPath id="a">
+      <path id="rim-clip" d="M0 0H1277V1037H928A290 92 0 0 1 348 1037H0Z"/>
     </clipPath>
   </defs>
   <style>
@@ -31,7 +31,7 @@
     82%,100% {transform:scale(1,1)}
   }
   #rim-clip{
-    transform-origin:129.4px 96.6px;
+    transform-origin:938px 1037px;
     animation:rim-room 1.5s both;
   }
   @keyframes rim-room{
@@ -61,11 +61,11 @@
     animation:emerge .9s .8s both;
   }
   @keyframes emerge{
-    0%   {transform:translateY(85px) scale(1,1);       animation-timing-function:cubic-bezier(.25,.8,.4,1)}
-    50%  {transform:translateY(0)    scale(.94,1.06);  animation-timing-function:ease-out}
-    62%  {transform:translateY(6px)  scale(1.04,.95);  animation-timing-function:ease-in-out}
-    80%  {transform:translateY(1.5px) scale(.99,1.01)}
-    100% {transform:translateY(2.5px) scale(1,1)}
+    0%   {transform:translateY(1062.5px) scale(1,1);       animation-timing-function:cubic-bezier(.25,.8,.4,1)}
+    50%  {transform:translateY(77px) scale(.97,1.02);  animation-timing-function:ease-out}
+    62%  {transform:translateY(96px) scale(1.02,.98);  animation-timing-function:ease-in-out}
+    80%  {transform:translateY(82px) scale(.99,1.005)}
+    100% {transform:translateY(88px) scale(1,1)}
   }
   #hopper{
     transform-box:fill-box;
@@ -74,16 +74,16 @@
   }
   @keyframes struggle{
     0%, 28%   {transform:translateY(0) scale(1,1) rotate(0)}
-    32%       {transform:translateY(-3px) scale(.93,1.05) rotate(0)}
-    34%       {transform:translateY(-3.5px) scale(.92,1.06) rotate(-2deg)}
-    36%       {transform:translateY(-3px) scale(.93,1.05) rotate(2deg)}
-    38%       {transform:translateY(-3.5px) scale(.92,1.06) rotate(-2deg)}
-    40%       {transform:translateY(-3px) scale(.93,1.05) rotate(1.5deg)}
-    42%       {transform:translateY(-3.5px) scale(.92,1.06) rotate(0); animation-timing-function:ease-in}
-    45%       {transform:translateY(4px) scale(1.04,.95) rotate(0);    animation-timing-function:ease-out}
-    50%       {transform:translateY(-.5px) scale(1,1) rotate(0)}
+    32%       {transform:translateY(-7px) scale(.95,1.015) rotate(0)}
+    34%       {transform:translateY(-12px) scale(.94,1.02) rotate(-2deg)}
+    36%       {transform:translateY(-7px) scale(.95,1.015) rotate(2deg)}
+    38%       {transform:translateY(-12px) scale(.94,1.02) rotate(-2deg)}
+    40%       {transform:translateY(-7px) scale(.95,1.015) rotate(1.5deg)}
+    42%       {transform:translateY(-12px) scale(.94,1.02) rotate(0); animation-timing-function:ease-in}
+    45%       {transform:translateY(13px) scale(1.03,.98) rotate(0);    animation-timing-function:ease-out}
+    50%       {transform:translateY(-2px) scale(1,1) rotate(0)}
     54%, 66%  {transform:translateY(0) scale(1,1) rotate(0)}
-    74%, 84%  {transform:translateY(3px) scale(1,1) rotate(-1deg)}
+    74%, 84%  {transform:translateY(9px) scale(1,1) rotate(-1deg)}
     92%, 100% {transform:translateY(0) scale(1,1) rotate(0)}
   }
 
@@ -101,48 +101,28 @@
 
   @media (prefers-reduced-motion: reduce){
     *{animation:none !important}
-    #hopper-stuck{transform:translateY(2.5px)}
+    #hopper-stuck{transform:translateY(88px)}
   }
   </style>
   <g class="hole-strain">
     <g id="hole-room">
-      <ellipse id="hole" cx="106.9" cy="96.6" rx="22.5" ry="5.27" fill="#000" />
+      <ellipse id="hole" cx="638" cy="1037" stroke-width="28" rx="300" ry="106"/>
     </g>
   </g>
-  <g clip-path="url(#above-rim)">
-    <g id="hopper-stuck">
-      <g transform="translate(0 3)">
-        <g id="hopper">
-          <path fill="#fff" stroke="#000" stroke-width="3.5" stroke-linejoin="round"
-            stroke-linecap="round"
-            d="M86 118
-              L86 86
-              C85.5 78 83.5 70 81.5 64
-              C79 56 75.5 48 75 40
-              C74.6 34 77 30.5 81 29.8
-              C85 29.2 88.5 31.8 91.5 36
-              C96 42.5 99 51 100 60
-              C100.7 66 100.6 70 100.6 74.7
-              Q103.5 73.3 106.6 72.9
-              C106.8 64 106.6 52 106.3 42
-              C106.1 34 107 27 111.8 25.8
-              C116.5 24.8 120 28 121.6 32.5
-              C124.4 40 124.8 52 124 62
-              C123.4 68 122 73 121.2 77.6
-              C123.3 80.5 126 85 127.2 89
-              C127.8 93 127.8 98 127.8 118 Z" />
-
-          <g class="look" style="--d:2.5px">
-            <ellipse class="eye" cx="99.9" cy="91.2" rx="2" ry="2.9" fill="#000" />
-            <ellipse class="eye" cx="117.8" cy="90.5" rx="2" ry="2.9" fill="#000" />
-          </g>
-          <g class="look" style="--d:0.6px">
-            <path d="M99.6 75.2 Q107 70.6 114.6 74.4" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" />
-          </g>
-          <g class="look" style="--d:1.5px">
-            <ellipse cx="109.4" cy="97.1" rx="2.6" ry="1.7" transform="rotate(-12 109.4 97.1)" fill="#000" />
-          </g>
-        </g>
+  <g clip-path="url(#a)">
+    <g id="hopper-stuck" transform="translate(0 88)">
+      <g id="hopper">
+    <path fill="#484848" d="M750 93c-29 2-57 19-76 41q-24 33-32 76c-9 47-7 99-3 149 7 103 23 200 37 299l11 75c3 26 7 52-2 74q-1 6-4 8t-6-1q-5-4-6-10l-4-11q-6-19-8-37l-11-75c-13-100-29-198-40-299q-6-76-19-150-6-41-27-75c-17-25-42-45-71-51-25-4-53 3-75 18-27 17-46 43-61 70q-18 35-25 75-6 36-4 74c6 110 57 203 98 299q32 72 58 151c8 25 16 50 5 72-7 14-20 27-30 41-43 50-75 114-75 244v30h550v-30c0-130-30-198-74-252-10-13-24-25-30-38-11-22-5-48 0-73q14-76 22-150l19-150q12-74 19-150c4-51 4-104-12-150q-15-45-50-72-33-24-74-22"/>
+    <path fill="#fff" d="M745 124c22-3 47 7 64 23 18 17 26 39 32 63 9 41 8 84 5 126-7 86-25 168-35 253q-6 64-14 127c-7 42-18 83-16 126q0 17 7 32 12 17 28 31 29 29 44 63 30 59 32 126v86H416l1-77c-4-19 2-42 7-63q8-34 22-63 17-34 47-63 17-15 27-32 8-14 8-32c4-44-13-85-29-125l-51-126c-35-81-78-161-85-253q-5-66 17-128 11-36 40-61c18-14 43-25 64-20 23 5 42 28 53 51q14 31 17 63 9 62 14 126 13 127 30 252 8 64 18 127 4 33 16 63 7 19 24 30 15 8 32 5c23-4 37-28 41-52 4-21 1-42-1-63l-18-126c-12-84-26-166-32-253q-6-63-3-125 2-34 15-64c11-23 31-43 55-47"/>
+    <g fill="#484848">
+      <g class="look" style="--d:26.080px">
+        <ellipse class="eye" cx="759" cy="1010" rx="20" ry="30"/>
+        <ellipse class="eye" cx="590" cy="1010" rx="20" ry="30"/>
+      </g>
+      <g class="look" style="--d:15.648px">
+        <path d="M652 1049 Q649 1045 655 1045 H695 Q701 1045 698 1050 L679 1078 Q675 1084 671 1078 Z"/>
+      </g>
+    </g>
       </g>
     </g>
   </g>
