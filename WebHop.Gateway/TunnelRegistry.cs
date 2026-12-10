@@ -34,6 +34,12 @@ namespace WebHop.Gateway
         /// <summary>An origin serving <paramref name="path"/> on <paramref name="host"/>, in turns; null when none does.</summary>
         public string? PickOrigin(string host, string path) => Volatile.Read(ref routes).Pick(host, path);
 
+        /// <summary>
+        /// Whether a connected origin serves exactly <paramref name="host"/> (a host key) through a URL entry in its
+        /// <c>aud</c>. Patterns and paths alone don't count: a pattern would make every name under it a yes.
+        /// </summary>
+        public bool ServesHost(string host) => Volatile.Read(ref routes).NamedHosts.Contains(host);
+
         /// <summary>How many tunnels of the origin are admitted.</summary>
         public int OpenTunnels(string originId)
         {
@@ -159,21 +165,25 @@ namespace WebHop.Gateway
         private void RebuildRoutes() => Volatile.Write(ref routes, RouteTable.Build(origins));
 
         /// <summary>Routes by host, then the longest path; patterns (<c>*.example.com</c>) by the host one label up.</summary>
-        private sealed class RouteTable(Dictionary<string, Route[]> exact, Dictionary<string, Route[]> patterns)
+        private sealed class RouteTable(Dictionary<string, Route[]> exact, Dictionary<string, Route[]> patterns, HashSet<string> namedHosts)
         {
-            public static readonly RouteTable Empty = new([], []);
+            public static readonly RouteTable Empty = new([], [], []);
+
+            /// <summary>The hosts URL entries name, for <see cref="ServesHost"/>.</summary>
+            public HashSet<string> NamedHosts { get; } = namedHosts;
 
             public static RouteTable Build(Dictionary<string, OriginTunnel> origins)
             {
-                var routes = origins
-                    .SelectMany(o => o.Value.Served.Select(r => (Route: r, OriginId: o.Key)))
-                    .GroupBy(x => x.Route, x => x.OriginId)
+                var served = origins.SelectMany(o => o.Value.Served.Select(r => (Route: r, OriginId: o.Key))).ToList();
+                var routes = served
+                    .GroupBy(x => (x.Route.Host, x.Route.Path), x => x.OriginId)
                     .Select(g => (g.Key.Host, Route: new Route(g.Key.Path, [.. g.Order(StringComparer.Ordinal)])))
                     .ToList();
 
                 return new RouteTable(
                     ByHost(routes.Where(r => !r.Host.StartsWith("*.", StringComparison.Ordinal)), host => host),
-                    ByHost(routes.Where(r => r.Host.StartsWith("*.", StringComparison.Ordinal)), host => host[2..]));
+                    ByHost(routes.Where(r => r.Host.StartsWith("*.", StringComparison.Ordinal)), host => host[2..]),
+                    served.Where(x => x.Route.Named).Select(x => x.Route.Host).ToHashSet(StringComparer.Ordinal));
 
                 static Dictionary<string, Route[]> ByHost(IEnumerable<(string Host, Route Route)> routes, Func<string, string> key) =>
                     routes.GroupBy(r => key(r.Host), r => r.Route)
@@ -245,16 +255,19 @@ namespace WebHop.Gateway
     /// <summary>
     /// What an origin serves: requests for <see cref="Path"/> and below on <see cref="Host"/>, a host key or a
     /// pattern such as <c>*.example.com</c>. <see cref="Path"/> is lowercase, without a trailing slash, empty
-    /// for the root.
+    /// for the root. <see cref="Named"/> when a URL entry names the host, rather than a pattern or a path alone on
+    /// the host the tunnel arrived on.
     /// </summary>
-    public readonly record struct ServedRoute(string Host, string Path)
+    public readonly record struct ServedRoute(string Host, string Path, bool Named = false)
     {
         /// <summary>
         /// What a token serves on a tunnel that arrived on <paramref name="tunnelHost"/>: a URL or pattern entry
         /// its host and path, a path alone that path on the tunnel's host.
         /// </summary>
         public static IReadOnlyList<ServedRoute> Of(OriginToken token, string tunnelHost) =>
-            [.. token.Audience.Select(e => new ServedRoute(e.Host ?? tunnelHost, e.BasePath.ToLowerInvariant())).Distinct()];
+            [.. token.Audience
+                .GroupBy(e => (Host: e.Host ?? tunnelHost, Path: e.BasePath.ToLowerInvariant()))
+                .Select(g => new ServedRoute(g.Key.Host, g.Key.Path, g.Any(e => e.Host is not null && !e.IsPattern)))];
 
         internal static string Key(IReadOnlyList<ServedRoute> served) =>
             string.Join(" ", served.Select(r => r.Host + r.Path).Order(StringComparer.Ordinal));

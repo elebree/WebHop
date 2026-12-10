@@ -87,11 +87,16 @@ A token with paths alone doesn't say which gateway it's for, so the app needs th
 |---|---|
 | `/webhop` | Where apps open their tunnels (WebSocket) |
 | `/webhop/status` | Health check |
+| `/webhop/ask?domain=<name>` | Only with a hub: Caddy's on-demand TLS `ask` |
 | anything else | Forwarded to the connected app that serves it |
 
-`webhop issuer init --ept /t-7f3k9q` moves both elsewhere, so scanners probing `/webhop` don't find the gateway. The path is in the key set and in every token, so apps follow it.
+The paths come from the key set's `gw`, which is in every token too, so apps follow it. `webhop issuer init --gateway /t-7f3k9q` moves them elsewhere, so scanners probing `/webhop` don't find the gateway.
 
-Forwarded requests carry `X-Forwarded-For` (the client's address and port, or the address alone when a proxy in front named the client), `X-Forwarded-Proto` and `X-Forwarded-Host`, plus `X-Webhop-Origin-Id` and `X-Webhop-Request-Id` on requests and responses. A request without a response within 120 s gets a 504.
+### A hub for Caddy
+
+With `webhop issuer init *.example.com --gateway '//*'`, apps of `*.example.com` open their tunnels on `example.com`, the hub, and serve their own names. Caddy's on-demand TLS then gets a certificate for each name the first time someone connects to it, with no DNS API key: before that it asks `http://gateway:8080/webhop/ask?domain=<name>`. The gateway answers 200 for the names the key set fixes, which are the exact hosts in `allow` and the hub, and for a name while a connected app serves exactly that name through a URL in its token. It answers 404 otherwise. Wildcards and patterns don't count, so no random name gets a certificate. The endpoint answers only callers on loopback or a private network; a visitor who reaches it through Caddy gets 403. `--gateway https://hub.example.com` names the hub instead. A token may serve the hub's own name only when `allow` lists it as a host, such as `--allow example.com`; the gateway's path stays the gateway's. Without a hub there's no `/ask`.
+
+Forwarded requests carry `X-Forwarded-For` (the client's address and port, or the address alone when a proxy in front named the client), `X-Forwarded-Proto` and `X-Forwarded-Host`, plus `X-Webhop-Origin-Id` and `X-Webhop-Request-Id`. Responses carry these two only from a Debug build, so that a released gateway's responses give away neither WebHop nor its origins' ids. Neither the gateway nor an origin's WebHop.Origin sends `Server: Kestrel`; a `Server` header an app sets itself still goes out. A request without a response within 120 s gets a 504.
 
 ## Hosting notes
 

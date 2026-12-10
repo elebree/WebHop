@@ -25,8 +25,11 @@ namespace WebHop.Gateway
         /// <summary>The issuer's public key set.</summary>
         public KeySet Keys { get; }
 
-        /// <summary>Where origins open tunnels: the set's <c>ept</c>, or <see cref="Constants.DefaultWebHopEndpoint"/>.</summary>
-        public string Endpoint => Keys.Endpoint;
+        /// <summary>
+        /// The path of the set's <c>gw</c>, or <see cref="Constants.DefaultGatewayPath"/>: tunnels open there on every
+        /// host, and the gateway answers <c>/status</c> and <c>/ask</c> under it.
+        /// </summary>
+        public string GatewayPath => Keys.Gateway.Path;
 
         /// <summary>Checks the token itself: a failure means 401.</summary>
         public TokenValidation Validate(string? token) => validator.Validate(token);

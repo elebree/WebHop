@@ -90,6 +90,8 @@ namespace WebHop.Origin
                 ApplicationServices = new ServiceCollection().AddSingleton(loggerFactory).BuildServiceProvider(),
             };
             kestrelOptions.Limits.MaxRequestBodySize = null;
+            // No "Server: Kestrel" for visitors to see; a Server header the app sets itself still goes out
+            kestrelOptions.AddServerHeader = false;
             // Idle tunnel streams wait for the gateway; it closes pooled connections it no longer needs.
             // Not infinite: Kestrel then aborts every connection within a second (write data rate timeout)
             kestrelOptions.Limits.KeepAliveTimeout = TimeSpan.FromHours(1);
@@ -130,10 +132,10 @@ namespace WebHop.Origin
             {
                 if (!Uri.TryCreate(address, UriKind.Absolute, out gateway))
                     throw new InvalidOperationException($"The WebHop gateway URL `{address}` is not a URL.");
-                // The token says what the app serves (aud) and where tunnels connect (ept)
+                // The token says what the app serves (aud) and the gateway path (gw)
                 if (gateway.AbsolutePath != "/" || gateway.Query.Length > 0 || gateway.Fragment.Length > 0)
                     throw new InvalidOperationException(
-                        $"The WebHop gateway URL {address} has a path. It takes the scheme, host and port only: the token's aud says what the app serves, and its ept where tunnels connect.");
+                        $"The WebHop gateway URL {address} has a path. It takes the scheme, host and port only: the token's aud says what the app serves, and its gw the gateway path.");
             }
 
             try

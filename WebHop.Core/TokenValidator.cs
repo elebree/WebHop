@@ -102,19 +102,25 @@ namespace WebHop.Core
 
         /// <summary>
         /// Whether a valid token may serve on a tunnel that arrived on <paramref name="host"/> (a
-        /// <see cref="AudienceEntry.HostKey"/>): every <c>aud</c> entry within <c>allow</c>, and one of them
-        /// serving that host. Null when it may, else why not.
+        /// <see cref="AudienceEntry.HostKey"/>): every <c>aud</c> entry within <c>allow</c> and none serving a hub, and
+        /// one of them serving that host, unless it's a hub, where tunnels arrive for every name. A path alone would
+        /// serve the hub itself, so it's refused there. Null when it may, else why not.
         /// </summary>
         public string? CheckHost(OriginToken token, string host)
         {
-            if (!Keys.AllowsHost(host))
+            var hub = Keys.IsHub(host);
+            if (!hub && !Keys.AllowsHost(host))
                 return $"the gateway doesn't serve {host} (allow)";
             foreach (var entry in token.Audience)
             {
+                if (Keys.HubClaimedBy(entry) is { } claimed)
+                    return $"{entry} would serve {claimed}, the hub's name";
+                if (hub && entry.IsPath)
+                    return $"{entry} alone would serve the hub {host}";
                 if (!Keys.AllowsOn(entry, host))
                     return entry.IsPath ? $"{entry} is not allowed on {host}" : $"{entry} is not within allow";
             }
-            if (!token.Audience.Any(e => e.IsPath || e.CoversHost(host)))
+            if (!hub && !token.Audience.Any(e => e.IsPath || e.CoversHost(host)))
                 return $"it doesn't serve {host}";
             return null;
         }

@@ -41,7 +41,7 @@ namespace WebHop.Tests.Cli
         public void A_gateway_url_with_a_path_is_rejected_pointing_to_the_token(string value)
         {
             var error = Assert.Throws<CliException>(() => HttpOptions.ParseGateway(value));
-            Assert.That(error.Message, Does.Contain("aud").And.Contain("ept"));
+            Assert.That(error.Message, Does.Contain("aud").And.Contain("gw"));
         }
 
         [Test]
@@ -80,7 +80,7 @@ namespace WebHop.Tests.Cli
 
             Assert.That(options.Url, Is.EqualTo("app1.example.com/api"));
             Assert.That(options.Lifetime, Is.EqualTo(TimeSpan.FromHours(2)));
-            Assert.That(options.SetPath, Is.EqualTo(Path.GetFullPath("ci.json")));
+            Assert.That(options.Set, Is.EqualTo("ci.json"));
             Assert.That(options.AuthToken, Is.Null);
         }
 

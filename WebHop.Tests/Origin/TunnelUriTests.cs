@@ -20,10 +20,10 @@ namespace WebHop.Tests.Origin
         [TestCase("https://gw.example.com/custom/path")]
         [TestCase("https://gw.example.com/webhop")]
         [TestCase("https://gw.example.com/?x=1")]
-        public void A_gateway_url_with_a_path_is_rejected_pointing_to_aud_and_ept(string address)
+        public void A_gateway_url_with_a_path_is_rejected_pointing_to_aud_and_gw(string address)
         {
             var error = Assert.Throws<InvalidOperationException>(() => WebHopServer.GetTunnelUri(address, Token("https://app1.example.com/")));
-            Assert.That(error.Message, Does.Contain("aud").And.Contain("ept"));
+            Assert.That(error.Message, Does.Contain("aud").And.Contain("gw"));
         }
 
         [Test]

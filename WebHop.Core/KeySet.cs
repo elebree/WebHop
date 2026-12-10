@@ -25,12 +25,20 @@ namespace WebHop.Core
         private readonly List<IssuerKey> keys;
         private readonly TimeSpan? lifetime;
 
-        private KeySet(string issuer, string endpoint, List<AudienceEntry> allow, TimeSpan maxLifetime, DateTimeOffset? issuedAfter,
+        private KeySet(string issuer, GatewayLocation gateway, List<AudienceEntry> allow, TimeSpan maxLifetime, DateTimeOffset? issuedAfter,
             List<string> deny, TimeSpan? lifetime, List<IssuerKey> keys)
         {
             Issuer = issuer;
-            Endpoint = endpoint;
+            Gateway = gateway;
             this.allow = allow;
+            HubHosts = gateway.Host switch
+            {
+                null => [],
+                // * is one label, so the parent of every host a wildcard covers is the wildcard's own
+                GatewayLocation.ParentHost => [.. allow.Where(a => a.IsPattern).Select(a => a.Host![2..]).Distinct()],
+                var named => [named],
+            };
+            FixedHosts = [.. allow.Where(a => a.Host is not null && !a.IsPattern).Select(a => a.Host!).Concat(HubHosts).Distinct()];
             MaxLifetime = maxLifetime;
             IssuedAfter = issuedAfter;
             this.deny = deny;
@@ -41,8 +49,23 @@ namespace WebHop.Core
         /// <summary><c>iss</c>: a random id of 12 lowercase letters and digits that gives the gateway away no more than tokens do.</summary>
         public string Issuer { get; }
 
-        /// <summary><c>ept</c>: the tunnel endpoint; <see cref="Constants.DefaultWebHopEndpoint"/> when the set has none.</summary>
-        public string Endpoint { get; }
+        /// <summary>
+        /// <c>gw</c>: where origins open their tunnels, which the issuer copies into tokens (<see cref="GatewayFor"/>).
+        /// The gateway takes its gateway path and its hub hosts from it.
+        /// </summary>
+        public GatewayLocation Gateway { get; }
+
+        /// <summary>
+        /// The hosts of the hub, where tunnels arrive for every name the set allows: with <c>//*</c> the parent of each
+        /// wildcard host in <c>allow</c>, with a named hub that host (without its port), else none.
+        /// </summary>
+        public IReadOnlyList<string> HubHosts { get; }
+
+        /// <summary>
+        /// The names the set fixes outright, which may have a certificate whether an origin is connected or not: the
+        /// exact hosts in <c>allow</c> and the <see cref="HubHosts"/>. Wildcards aren't, as they'd make any name a yes.
+        /// </summary>
+        public IReadOnlyList<string> FixedHosts { get; }
 
         /// <summary><c>allow</c>: what any token may claim, and the hosts tunnels may arrive on.</summary>
         public IReadOnlyList<AudienceEntry> Allow => allow;
@@ -71,11 +94,11 @@ namespace WebHop.Core
         /// <summary>A new private set with one key and a random <see cref="Issuer"/>.</summary>
         /// <param name="algorithm">The key's: one of <see cref="IssuerKey.Algorithms"/>, <see cref="IssuerKey.DefaultAlgorithm"/> when null.</param>
         /// <exception cref="ArgumentException">A setting is out of range, or the algorithm is not one WebHop's keys use.</exception>
-        public static KeySet Create(IEnumerable<AudienceEntry> allow, string? endpoint = null, TimeSpan? lifetime = null, TimeSpan? maxLifetime = null,
+        public static KeySet Create(IEnumerable<AudienceEntry> allow, GatewayLocation? gateway = null, TimeSpan? lifetime = null, TimeSpan? maxLifetime = null,
             string? algorithm = null)
         {
             var max = maxLifetime ?? DefaultMaxLifetime;
-            var set = new KeySet(RandomId(), endpoint ?? Constants.DefaultWebHopEndpoint, [.. allow], max,
+            var set = new KeySet(RandomId(), gateway ?? GatewayLocation.Default, [.. allow], max,
                 null, [], lifetime ?? (DefaultLifetime < max ? DefaultLifetime : max), [IssuerKey.Generate(algorithm ?? IssuerKey.DefaultAlgorithm)]);
             if (set.Problem() is { } problem)
                 throw new ArgumentException(problem);
@@ -146,9 +169,13 @@ namespace WebHop.Core
 
             const string name = "the key set";
             var issuer = JsonValues.String(root, "iss") ?? throw new FormatException("the key set names no issuer (iss)");
-            var endpoint = Constants.DefaultWebHopEndpoint;
-            if (root.TryGetProperty("ept", out var ept))
-                endpoint = ept.ValueKind == JsonValueKind.String ? ept.GetString()! : throw new FormatException("the key set's ept is not a path");
+            var gateway = GatewayLocation.Default;
+            if (root.TryGetProperty("gw", out var gw))
+            {
+                if (gw.ValueKind != JsonValueKind.String)
+                    throw new FormatException("the key set's gw is not a string");
+                gateway = GatewayLocation.TryParse(gw.GetString(), out var parsed, out var error) ? parsed : throw new FormatException($"the key set's gw: {error}");
+            }
 
             var allow = new List<AudienceEntry>();
             if (!root.TryGetProperty("allow", out var allowValue) || JsonValues.Strings(allowValue) is not { } allowStrings)
@@ -164,7 +191,7 @@ namespace WebHop.Core
                 throw new FormatException("the key set has no keys");
             var keys = keysValue.EnumerateArray().Select(IssuerKey.Read).ToList();
 
-            var set = new KeySet(issuer, endpoint, allow, JsonValues.Seconds(root, "maxLifetime", name) ?? DefaultMaxLifetime,
+            var set = new KeySet(issuer, gateway, allow, JsonValues.Seconds(root, "maxLifetime", name) ?? DefaultMaxLifetime,
                 JsonValues.Time(root, "issuedAfter", name), deny, JsonValues.Seconds(root, "lifetime", name), keys);
             if (set.Problem() is { } problem)
                 throw new FormatException(problem);
@@ -175,8 +202,8 @@ namespace WebHop.Core
         {
             if (!OriginToken.IsValidOriginId(Issuer))
                 return "the key set's issuer (iss) is not lowercase letters and digits";
-            if (!OriginToken.IsValidEndpoint(Endpoint))
-                return $"the key set's ept `{Endpoint}` is not a path such as /webhop";
+            if (Gateway.IsParent && HubHosts.Count == 0)
+                return $"the key set's gw `{Gateway}` puts the hub at the parent of each wildcard host in allow, but allow has none, such as https://*.example.com/";
             if (allow.Count == 0)
                 return "the key set's allow list is empty";
             if (deny.FirstOrDefault(id => !OriginToken.IsValidSerial(id)) is { } bad)
@@ -238,7 +265,7 @@ namespace WebHop.Core
 
         /// <summary>The public set derived from this one.</summary>
         public KeySet ToPublic() =>
-            new(Issuer, Endpoint, [.. allow], MaxLifetime, IssuedAfter, [.. deny], null, [.. keys.Select(k => k.WithoutPrivateKey())]);
+            new(Issuer, Gateway, [.. allow], MaxLifetime, IssuedAfter, [.. deny], null, [.. keys.Select(k => k.WithoutPrivateKey())]);
 
         private string Write(bool isPrivate, JsonWriterOptions options)
         {
@@ -247,8 +274,8 @@ namespace WebHop.Core
             {
                 writer.WriteStartObject();
                 writer.WriteString("iss", Issuer);
-                if (Endpoint != Constants.DefaultWebHopEndpoint)
-                    writer.WriteString("ept", Endpoint);
+                if (Gateway.Value is { } gw)
+                    writer.WriteString("gw", gw);
                 writer.WriteStartArray("allow");
                 foreach (var entry in allow)
                     writer.WriteStringValue(entry.Value);
@@ -294,6 +321,38 @@ namespace WebHop.Core
         /// <summary>Whether tunnels may arrive on <paramref name="host"/> at all, so names the gateway doesn't mean to serve stay unused.</summary>
         public bool AllowsHost(string host) => allow.Any(a => a.IsPath || a.CoversHost(host));
 
+        /// <summary>Whether <paramref name="host"/> (a <see cref="AudienceEntry.HostKey"/>) is one of the <see cref="HubHosts"/>.</summary>
+        public bool IsHub(string host) => HubHosts.Contains(host, StringComparer.Ordinal);
+
+        /// <summary>
+        /// The hub host <paramref name="entry"/> would serve though it may not, so that no origin takes the hub's name
+        /// by accident; null when it serves none, or may. Only an exact host may serve a hub, and only when
+        /// <c>allow</c> lists that host as an exact host too. A pattern never may, such as <c>*.example.com/robots.txt</c>
+        /// with the hub <c>hub.example.com</c>.
+        /// </summary>
+        public string? HubClaimedBy(AudienceEntry entry) =>
+            entry.IsPath || (!entry.IsPattern && allow.Any(a => !a.IsPattern && a.Host == entry.Host))
+                ? null
+                : HubHosts.FirstOrDefault(entry.CoversHost);
+
+        /// <summary>
+        /// The <c>gw</c> of a token serving <paramref name="audience"/>: the set's hub only when the token's first host
+        /// is under a wildcard in <c>allow</c>, whose names get a certificate only once their origin is connected; else
+        /// only the set's path. An exact host connects on its own name, which has its certificate from the start, and
+        /// the parent <c>//*</c> stands for is then always the issuer's. A token whose entries are all paths has no
+        /// host to connect from.
+        /// </summary>
+        public GatewayLocation GatewayFor(IReadOnlyList<AudienceEntry> audience)
+        {
+            if (!Gateway.IsHub || audience.FirstOrDefault(e => !e.IsPath) is not { } first)
+                return Gateway.PathOnly;
+
+            var host = first.Host!;
+            var dot = host.IndexOf('.');
+            var parent = dot > 0 ? host[(dot + 1)..] : null;
+            return allow.Any(a => a.IsPattern && a.Host![2..] == parent) ? Gateway : Gateway.PathOnly;
+        }
+
         /// <summary>
         /// Signs a token for <paramref name="request"/>, after checking it as the gateway will: what it serves
         /// against <c>allow</c>, its lifetime against <c>maxLifetime</c>.
@@ -311,6 +370,8 @@ namespace WebHop.Core
             IReadOnlyList<AudienceEntry> audience = request.Audience.Count > 0 ? request.Audience : [AudienceEntry.Parse("/")];
             foreach (var entry in audience)
             {
+                if (HubClaimedBy(entry) is { } hub)
+                    throw new ArgumentException($"{entry} would serve {hub}, the hub's name, which only a token for that host may serve, when allow lists it.");
                 if (!Allows(entry))
                     throw new ArgumentException(entry.IsPath
                         ? $"{entry} alone is not allowed: no exact host or path alone in allow ({string.Join(", ", allow)}) covers it."
@@ -347,8 +408,8 @@ namespace WebHop.Core
                         writer.WriteEndArray();
                     }
                 }
-                if (Endpoint != Constants.DefaultWebHopEndpoint)
-                    writer.WriteString("ept", Endpoint);
+                if (GatewayFor(audience).Value is { } gw)
+                    writer.WriteString("gw", gw);
                 if (request.Tunnels is { } tunnels && tunnels != Constants.DefaultTunnels)
                     writer.WriteNumber("tun", tunnels);
                 writer.WriteNumber("iat", issuedAt);
@@ -391,10 +452,16 @@ namespace WebHop.Core
         /// and <see cref="DropRetiredKeys"/> removes it once <see cref="MaxLifetime"/> has passed since.
         /// </summary>
         /// <param name="algorithm">The new key's, whatever the old one's: <see cref="IssuerKey.DefaultAlgorithm"/> when null.</param>
+        /// <param name="dropOld">
+        /// Drop every other key at once instead, for a leaked set or a forgeable algorithm: no token issued until now
+        /// verifies with the new set, so each one needs issuing again.
+        /// </param>
         /// <exception cref="ArgumentException">The algorithm is not one WebHop's keys use.</exception>
-        public void Rotate(DateTimeOffset now, string? algorithm = null)
+        public void Rotate(DateTimeOffset now, string? algorithm = null, bool dropOld = false)
         {
             var key = IssuerKey.Generate(algorithm ?? IssuerKey.DefaultAlgorithm);
+            if (dropOld)
+                keys.Clear();
             for (var i = 0; i < keys.Count; i++)
                 if (keys[i].CanSign)
                     keys[i] = keys[i].Retire(now);

@@ -10,7 +10,7 @@ namespace WebHop.Tests.Core
         {
             var claims = TestKeys.Claims(origin: "app1");
             claims["aud"] = new[] { "https://app1.example.com/", "https://app1.example.org/" };
-            claims["ept"] = "/t-7f3k9q";
+            claims["gw"] = "//*/t-7f3k9q";
             claims["tun"] = 5;
 
             var token = OriginToken.Parse(TestKeys.Sign(claims));
@@ -22,7 +22,7 @@ namespace WebHop.Tests.Core
                 Assert.That(token.Issuer, Is.EqualTo(TestKeys.Set.Issuer));
                 Assert.That(token.Audience.Select(a => a.Value), Is.EqualTo(new[] { "https://app1.example.com/", "https://app1.example.org/" }));
                 Assert.That(token.AudienceOmitted, Is.False);
-                Assert.That(token.Endpoint, Is.EqualTo("/t-7f3k9q"));
+                Assert.That(token.Gateway.Value, Is.EqualTo("//*/t-7f3k9q"));
                 Assert.That(token.Tunnels, Is.EqualTo(5));
                 Assert.That(token.Id, Is.EqualTo(claims["jti"]));
                 Assert.That(token.Expires.ToUnixTimeSeconds(), Is.EqualTo(claims["exp"]));
@@ -39,7 +39,7 @@ namespace WebHop.Tests.Core
             {
                 Assert.That(token.Audience.Single().Value, Is.EqualTo("/"));
                 Assert.That(token.AudienceOmitted, Is.True);
-                Assert.That(token.Endpoint, Is.EqualTo(Constants.DefaultWebHopEndpoint));
+                Assert.That(token.Gateway, Is.EqualTo(GatewayLocation.Default));
                 Assert.That(token.Tunnels, Is.EqualTo(Constants.DefaultTunnels));
             }
         }
@@ -59,8 +59,10 @@ namespace WebHop.Tests.Core
         [TestCase("jti", "not-a-serial")]
         [TestCase("jti", "0123456789abcdef0123456789abcdef")]
         [TestCase("jti", "Ab3dEf9hJk1L")]
-        [TestCase("ept", "webhop")]
-        [TestCase("ept", "/webhop/")]
+        [TestCase("gw", "webhop")]
+        [TestCase("gw", "/webhop/")]
+        [TestCase("gw", "//")]
+        [TestCase("gw", 7)]
         [TestCase("tun", 0)]
         [TestCase("aud", "app1.example.com")]
         [TestCase("aud", 7)]
@@ -187,13 +189,62 @@ namespace WebHop.Tests.Core
         }
 
         [Test]
-        public void Tunnels_connect_at_the_tokens_endpoint()
+        public void Tunnels_connect_at_the_tokens_gateway_path()
         {
             var claims = TestKeys.Claims();
             claims["aud"] = "https://app1.example.com/";
-            claims["ept"] = "/t-7f3k9q";
+            claims["gw"] = "/t-7f3k9q";
 
             Assert.That(OriginToken.Parse(TestKeys.Sign(claims)).TunnelUri(null)!.AbsoluteUri, Is.EqualTo("wss://app1.example.com/t-7f3k9q"));
+        }
+
+        [TestCase("//*", "wss://example.com/webhop")]
+        [TestCase("//*/t-7f3k9q", "wss://example.com/t-7f3k9q")]
+        [TestCase("//hub.example.com", "wss://hub.example.com/webhop")]
+        public void Tunnels_connect_where_gw_says_and_visitors_come_on_the_tokens_own_name(string gw, string expected)
+        {
+            var claims = TestKeys.Claims();
+            claims["aud"] = "https://app1.example.com/drop/";
+            claims["gw"] = gw;
+            var token = OriginToken.Parse(TestKeys.Sign(claims));
+
+            var tunnelUri = token.TunnelUri(null)!;
+
+            Assert.That(tunnelUri.AbsoluteUri, Is.EqualTo(expected));
+            Assert.That(token.PublicUrl(tunnelUri).AbsoluteUri, Is.EqualTo("https://app1.example.com/drop/"));
+        }
+
+        [Test]
+        public void A_given_gateway_keeps_the_tokens_gateway_path()
+        {
+            var claims = TestKeys.Claims();
+            claims["aud"] = "https://app1.example.com/";
+            claims["gw"] = "//*/t-7f3k9q";
+
+            Assert.That(OriginToken.Parse(TestKeys.Sign(claims)).TunnelUri(new Uri("http://127.0.0.1:5000/"))!.AbsoluteUri,
+                Is.EqualTo("ws://127.0.0.1:5000/t-7f3k9q"));
+        }
+
+        [TestCase("https://example.com/")]
+        [TestCase("http://10.0.0.1/")]
+        [TestCase("http://app1.localhost/")]
+        public void A_hub_at_the_parent_of_a_short_name_or_an_address_is_refused(string aud)
+        {
+            var claims = TestKeys.Claims();
+            claims["aud"] = aud;
+            claims["gw"] = "//*";
+
+            Assert.Throws<FormatException>(() => OriginToken.Parse(TestKeys.Sign(claims)).TunnelUri(null));
+        }
+
+        [Test]
+        public void A_hub_at_the_parent_of_paths_alone_needs_a_gateway()
+        {
+            var claims = TestKeys.Claims();
+            claims["aud"] = "/api/v1/";
+            claims["gw"] = "//*";
+
+            Assert.That(OriginToken.Parse(TestKeys.Sign(claims)).TunnelUri(null), Is.Null);
         }
 
         [Test]

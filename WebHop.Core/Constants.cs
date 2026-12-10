@@ -2,8 +2,11 @@ namespace WebHop.Core
 {
     public static class Constants
     {
-        /// <summary>Where origins open tunnels when the key set and the token name no other <c>ept</c>.</summary>
-        public const string DefaultWebHopEndpoint = "/webhop";
+        /// <summary>
+        /// The gateway path when the key set and the token name no other in <c>gw</c>: origins open tunnels there, and
+        /// the gateway answers <c>/status</c> and <c>/ask</c> under it.
+        /// </summary>
+        public const string DefaultGatewayPath = "/webhop";
         public const string WebHopProtoVersion = "2.0";
 
         /// <summary>

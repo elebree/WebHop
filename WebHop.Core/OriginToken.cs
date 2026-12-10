@@ -11,7 +11,7 @@ namespace WebHop.Core
     public sealed class OriginToken
     {
         private OriginToken(string value, string issuer, string subject, bool subjectOmitted, IReadOnlyList<AudienceEntry> audience,
-            bool audienceOmitted, string endpoint, int tunnels, DateTimeOffset issuedAt, DateTimeOffset expires, DateTimeOffset? notBefore, string id)
+            bool audienceOmitted, GatewayLocation gateway, int tunnels, DateTimeOffset issuedAt, DateTimeOffset expires, DateTimeOffset? notBefore, string id)
         {
             Value = value;
             Issuer = issuer;
@@ -19,7 +19,7 @@ namespace WebHop.Core
             SubjectOmitted = subjectOmitted;
             Audience = audience;
             AudienceOmitted = audienceOmitted;
-            Endpoint = endpoint;
+            Gateway = gateway;
             Tunnels = tunnels;
             IssuedAt = issuedAt;
             Expires = expires;
@@ -48,8 +48,8 @@ namespace WebHop.Core
         /// <summary>Whether the token has no <c>aud</c> at all.</summary>
         public bool AudienceOmitted { get; }
 
-        /// <summary><c>ept</c>: the tunnel endpoint, <see cref="Constants.DefaultWebHopEndpoint"/> when left out.</summary>
-        public string Endpoint { get; }
+        /// <summary><c>gw</c>: where the origin opens its tunnels; <see cref="GatewayLocation.Default"/> when left out.</summary>
+        public GatewayLocation Gateway { get; }
 
         /// <summary><c>tun</c>: the most tunnels at once, <see cref="Constants.DefaultTunnels"/> when left out.</summary>
         public int Tunnels { get; }
@@ -75,14 +75,6 @@ namespace WebHop.Core
         /// without <c>sub</c> uses it as.
         /// </summary>
         public static bool IsValidSerial([NotNullWhen(true)] string? id) => id is { Length: 12 } && IsValidOriginId(id);
-
-        /// <summary>
-        /// A tunnel endpoint (<c>ept</c>): an absolute path other than <c>/</c>, of segments of unreserved
-        /// characters, without a trailing slash, such as <c>/webhop</c> or <c>/t-7f3k9q</c>.
-        /// </summary>
-        public static bool IsValidEndpoint([NotNullWhen(true)] string? path) =>
-            path is { Length: > 1 } && path[0] == '/' && path[^1] != '/' && !path.Contains("//", StringComparison.Ordinal)
-            && path.All(c => c is '/' or '-' or '.' or '_' or '~' or (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9'));
 
         public static OriginToken Parse(string value) =>
             TryParse(value, out var token, out var error) ? token : throw new FormatException(error);
@@ -152,12 +144,14 @@ namespace WebHop.Core
                     notBefore = nbf;
                 }
 
-                var endpoint = Constants.DefaultWebHopEndpoint;
-                if (payload.TryGetProperty("ept", out var ept))
+                var gateway = GatewayLocation.Default;
+                if (payload.TryGetProperty("gw", out var gw))
                 {
-                    if (ept.ValueKind != JsonValueKind.String || !IsValidEndpoint(ept.GetString()))
-                        return Fail("its tunnel endpoint (ept) is not a path such as /webhop", out error);
-                    endpoint = ept.GetString()!;
+                    if (gw.ValueKind != JsonValueKind.String)
+                        return Fail("where it connects (gw) is not a string", out error);
+                    if (!GatewayLocation.TryParse(gw.GetString(), out var parsed, out var gwError))
+                        return Fail($"where it connects (gw): {gwError}", out error);
+                    gateway = parsed;
                 }
 
                 var tunnels = Constants.DefaultTunnels;
@@ -167,7 +161,7 @@ namespace WebHop.Core
                 if (!TryReadAudience(payload, out var audience, out var omitted, out error))
                     return false;
 
-                token = new OriginToken(value, issuer, subject, subjectOmitted, audience, omitted, endpoint, tunnels, issuedAt, expires, notBefore, id);
+                token = new OriginToken(value, issuer, subject, subjectOmitted, audience, omitted, gateway, tunnels, issuedAt, expires, notBefore, id);
                 error = null;
                 return true;
             }
@@ -225,35 +219,40 @@ namespace WebHop.Core
         }
 
         /// <summary>
-        /// Where the origin connects: the scheme, host and port of <paramref name="gateway"/> when given
-        /// (<c>--gateway</c>, <c>--urls</c>), else of the first URL or pattern in <c>aud</c>, at <see cref="Endpoint"/>.
-        /// Null when the token serves only paths and no gateway is given.
+        /// Where the origin opens its tunnels: <see cref="Gateway"/> resolved against its first URL or pattern in
+        /// <c>aud</c> (for a pattern, with its origin id for <c>*</c>). <paramref name="gateway"/> (<c>--gateway</c>,
+        /// <c>--urls</c>), when given, replaces the scheme, host and port, and the gateway path stays. Null when the token
+        /// serves only paths and no gateway is given.
         /// </summary>
+        /// <exception cref="FormatException">
+        /// The scheme is not http(s), or <c>gw</c> is <c>//*</c> and the host has no parent an origin takes.
+        /// </exception>
         public Uri? TunnelUri(Uri? gateway)
         {
-            var target = gateway ?? Audience.Select(e => e.ConnectUri(Subject)).FirstOrDefault(u => u is not null);
-            if (target is null)
-                return null;
-
-            var scheme = target.Scheme switch
-            {
-                "https" or "wss" => "wss",
-                "http" or "ws" => "ws",
-                _ => throw new FormatException($"Unsupported WebHop gateway URL scheme: {target.Scheme}"),
-            };
-            return new UriBuilder(scheme, target.Host, target.Port, Endpoint).Uri;
+            if (gateway is not null)
+                return Gateway.On(gateway);
+            var site = Audience.Select(e => e.ConnectUri(Subject)).FirstOrDefault(u => u is not null);
+            return site is null ? null : Gateway.Resolve(site);
         }
 
         /// <summary>
-        /// The public URL visitors reach the origin on through a tunnel to <paramref name="tunnelUri"/>: its
-        /// host with the path of the first entry served there.
+        /// The public URL visitors reach the origin on through a tunnel to <paramref name="tunnelUri"/>: its host with
+        /// the path of the first entry served there. Through a hub, which no entry serves, the first URL or pattern in
+        /// <c>aud</c>.
         /// </summary>
         public Uri PublicUrl(Uri tunnelUri)
         {
             var host = AudienceEntry.HostKey(tunnelUri.Host);
-            var entry = Audience.FirstOrDefault(e => e.IsPath || e.CoversHost(host)) ?? Audience[0];
-            var scheme = tunnelUri.Scheme is "wss" or "https" ? "https" : "http";
-            return new UriBuilder(scheme, tunnelUri.Host, tunnelUri.IsDefaultPort ? -1 : tunnelUri.Port, entry.Path).Uri;
+            if (Audience.FirstOrDefault(e => e.IsPath || e.CoversHost(host)) is { } served)
+            {
+                var scheme = tunnelUri.Scheme is "wss" or "https" ? "https" : "http";
+                return new UriBuilder(scheme, tunnelUri.Host, tunnelUri.IsDefaultPort ? -1 : tunnelUri.Port, served.Path).Uri;
+            }
+
+            // Every entry has a host here: a path alone is served on any
+            var entry = Audience[0];
+            var site = entry.ConnectUri(Subject)!;
+            return new UriBuilder(site.Scheme, site.Host, site.IsDefaultPort ? -1 : site.Port, entry.Path).Uri;
         }
     }
 }

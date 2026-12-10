@@ -9,8 +9,8 @@ namespace WebHop.Core.Commands
     /// </summary>
     internal sealed class IssuerCommands(string tool, KeySetStore store, TextWriter output, TextWriter error, Func<DateTimeOffset> clock)
     {
-        public static readonly HashSet<string> ValueFlags = ["origin", "lifetime", "max-lifetime", "tunnels", "ept", "allow", "set", "alg"];
-        public static readonly HashSet<string> BoolFlags = ["help", "relative", "all"];
+        public static readonly HashSet<string> ValueFlags = ["origin", "lifetime", "max-lifetime", "tunnels", "gateway", "set", "alg"];
+        public static readonly HashSet<string> BoolFlags = ["help", "relative", "all", "drop-old"];
 
         /// <summary>The commands as the tools run them: the user's own directory, the console, the clock.</summary>
         public static IssuerCommands Create(string tool) =>
@@ -22,10 +22,11 @@ namespace WebHop.Core.Commands
             if (parsed.Flag("help"))
                 return Help(IssuerHelp(tool));
 
-            return parsed.Positional switch
+            string[] positional = [.. parsed.Positional];
+            return positional switch
             {
-                ["init", var host] => Init(host, parsed),
-                ["init"] => throw new CliException($"Which host is the set for? For example: {tool} issuer init webhop.example.com"),
+                ["init", _, ..] => Init(positional[1..], parsed),
+                ["init"] => throw new CliException($"Which hosts is the set for? For example: {tool} issuer init webhop.example.com"),
                 ["list"] => List(),
                 ["public", var set] => Public(set, parsed),
                 ["rotate", var set] => Rotate(set, parsed),
@@ -52,29 +53,19 @@ namespace WebHop.Core.Commands
             };
         }
 
-        private int Init(string argument, CliArgs parsed)
+        private int Init(IReadOnlyList<string> arguments, CliArgs parsed)
         {
-            var entry = Argument(argument);
-            if (entry.Host is not { } host)
-                throw new CliException($"Name the host the set is for, such as webhop.example.com or *.example.com, not a path alone.");
+            List<AudienceEntry> allow = [.. arguments.Select(Argument).Distinct()];
+            var hosts = allow.Select(e => e.Host).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (hosts.Count == 0)
+                throw new CliException($"Name a host the set is for, such as webhop.example.com or *.example.com, not paths alone.");
 
-            List<AudienceEntry> allow = [entry];
-            foreach (var value in parsed.GetAll("allow").SelectMany(v => v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
-            {
-                var extra = Argument(value);
-                if (!allow.Contains(extra))
-                    allow.Add(extra);
-            }
-
-            var endpoint = parsed.Get("ept");
-            if (endpoint is not null && !OriginToken.IsValidEndpoint(endpoint))
-                throw new CliException($"--ept must be a path such as /t-7f3k9q, without a trailing slash, not `{endpoint}`.");
-
+            var gateway = GatewayArgument(parsed.Get("gateway"), allow);
             var algorithm = Algorithm(parsed);
             KeySet set;
             try
             {
-                set = KeySet.Create(allow, endpoint, Duration(parsed, "lifetime"), Duration(parsed, "max-lifetime"), algorithm);
+                set = KeySet.Create(allow, gateway, Duration(parsed, "lifetime"), Duration(parsed, "max-lifetime"), algorithm);
             }
             catch (ArgumentException ex)
             {
@@ -84,11 +75,16 @@ namespace WebHop.Core.Commands
             var path = parsed.Get("set");
             if (path is null)
             {
+                // A host picks one set, so it may be in one only; a wildcard's set and an exact host's may both be
+                foreach (var (other, existing) in store.Sets())
+                    if (existing.Allow.FirstOrDefault(a => a.Host is { } h && hosts.Contains(h)) is { } taken)
+                        throw new CliException($"The key set {Id(other)} allows {taken.Host} already, and a host picks one set. "
+                            + $"Rotate its key with `{tool} issuer rotate {Id(other)}`, or remove {other} first.");
                 store.EnsureDirectory();
-                path = store.PathFor(host);
+                path = store.PathFor(set.Issuer);
             }
             if (File.Exists(path))
-                throw new CliException($"{path} exists already. Rotate its key with `{tool} issuer rotate {argument}`, or remove the file first.");
+                throw new CliException($"{path} exists already. Remove it first, or write the set elsewhere.");
 
             try
             {
@@ -99,7 +95,9 @@ namespace WebHop.Core.Commands
                 throw new CliException($"Cannot write {path}: {ex.Message}");
             }
 
-            error.WriteLine($"Created the key set for {host} in {Path.GetFullPath(path)}, with an {algorithm} key.");
+            error.WriteLine($"Created the key set {set.Issuer} for {string.Join(", ", allow)} in {Path.GetFullPath(path)}, with an {algorithm} key.");
+            // Shells change some forms of --gateway before it arrives, so say what it does
+            error.WriteLine(WhereOriginsConnect(set));
             error.WriteLine("Keep the file private: whoever has it can issue tokens for the gateway.");
             error.WriteLine($"Set this on the gateway as {Constants.KeySetEnvironmentVariable}:");
             output.WriteLine(set.Encode());
@@ -118,14 +116,16 @@ namespace WebHop.Core.Commands
             var now = clock();
             foreach (var path in files)
             {
-                output.WriteLine(Path.GetFileName(path));
+                output.WriteLine(Id(path));
                 try
                 {
                     var set = KeySet.Load(path);
                     var signing = set.SigningKey;
                     var live = KeySetStore.ReadLog(path).Count(r => r.Expires + TokenValidator.ClockSkew >= now);
                     output.WriteLine($"  allow    {string.Join(", ", set.Allow)}");
-                    output.WriteLine($"  ept      {set.Endpoint}");
+                    output.WriteLine($"  gw       {set.Gateway}");
+                    if (set.HubHosts.Count > 0)
+                        output.WriteLine($"  hub      {string.Join(", ", set.HubHosts)}");
                     foreach (var key in set.Keys)
                         output.WriteLine($"  key      {key.KeyId} {key.Algorithm} {(key == signing ? "(signs)" : key.Retired is { } r ? $"(verifies, retired {Date(r)})" : "(verifies)")}");
                     output.WriteLine($"  tokens   {live} not expired");
@@ -149,14 +149,20 @@ namespace WebHop.Core.Commands
         {
             var (path, set) = Load(argument, parsed);
             var algorithm = Algorithm(parsed);
+            var dropOld = parsed.Flag("drop-old");
             var old = set.SigningKey;
-            set.Rotate(clock(), algorithm);
+            var dropped = dropOld ? set.Keys.Select(k => k.KeyId).ToList() : [];
+            set.Rotate(clock(), algorithm, dropOld);
             Save(path, set);
 
             var added = set.SigningKey!;
-            error.WriteLine(old is null
-                ? $"Added {added.Algorithm} key {added.KeyId} to {path}."
-                : $"Added {added.Algorithm} key {added.KeyId} to {path}; {old.Algorithm} key {old.KeyId} only verifies now, until its tokens have expired.");
+            if (dropOld)
+                error.WriteLine($"Added {added.Algorithm} key {added.KeyId} to {path} and dropped {(dropped.Count > 0 ? string.Join(", ", dropped) : "no other key")}. "
+                    + "No token issued until now works once the gateway runs the new set: issue every token again.");
+            else
+                error.WriteLine(old is null
+                    ? $"Added {added.Algorithm} key {added.KeyId} to {path}."
+                    : $"Added {added.Algorithm} key {added.KeyId} to {path}; {old.Algorithm} key {old.KeyId} only verifies now, until its tokens have expired.");
             error.WriteLine($"Deploy the new public set on the gateway as {Constants.KeySetEnvironmentVariable}:");
             output.WriteLine(set.Encode());
             return 0;
@@ -166,7 +172,7 @@ namespace WebHop.Core.Commands
         {
             var entries = arguments.Select(Argument).ToList();
 
-            var path = parsed.Get("set") ?? FindSet(entries);
+            var path = parsed.Get("set") is { } named ? SetOption(named) : FindSet(entries);
             var set = LoadFile(path);
 
             if (parsed.Flag("relative"))
@@ -191,18 +197,18 @@ namespace WebHop.Core.Commands
         public static readonly TimeSpan UrlTokenLifetime = TimeSpan.FromDays(1);
 
         /// <summary>
-        /// For <c>http --url</c>: a token serving <paramref name="url"/>, from the set file <paramref name="setPath"/> or
-        /// else the set on this machine that covers its host, valid for <paramref name="lifetime"/> or
-        /// <see cref="UrlTokenLifetime"/>. Logged like any other, so <c>token list</c> and <c>token revoke --origin</c>
-        /// find it; its serial is its origin id.
+        /// For <c>http --url</c>: a token serving <paramref name="url"/>, from the set <paramref name="named"/> (its id or
+        /// file, as <c>--set</c> takes them) or else the set on this machine that covers its host, valid for
+        /// <paramref name="lifetime"/> or <see cref="UrlTokenLifetime"/>. Logged like any other, so <c>token list</c>
+        /// and <c>token revoke --origin</c> find it; its serial is its origin id.
         /// </summary>
-        public (OriginToken Token, string SetPath) IssueForUrl(string url, TimeSpan? lifetime, string? setPath = null)
+        public (OriginToken Token, string SetPath) IssueForUrl(string url, TimeSpan? lifetime, string? named = null)
         {
             var entry = Argument(url);
             if (entry.IsPath)
                 throw new CliException($"--url needs a host, such as app1.example.com, not a path alone: its host picks the key set and the gateway.");
 
-            var path = setPath ?? FindSet([entry]);
+            var path = named is not null ? SetOption(named) : FindSet([entry]);
             var set = LoadFile(path);
             var token = IssueAndLog(path, set, new TokenRequest
             {
@@ -212,19 +218,21 @@ namespace WebHop.Core.Commands
             return (token, path);
         }
 
-        /// <summary>The one set that covers the hosts of <paramref name="entries"/>; paths alone pick none.</summary>
+        /// <summary>The one set the hosts of <paramref name="entries"/> pick; paths alone pick none.</summary>
         private string FindSet(IReadOnlyList<AudienceEntry> entries)
         {
             var hosts = entries.Where(e => !e.IsPath).ToList();
             if (hosts.Count == 0)
-                throw new CliException("A path alone doesn't say which key set to use: write it with its host, or pass the set's file with --set.");
-            var picked = hosts.Select(e => (Entry: e, Path: store.Find(e.Value))).ToList();
-            foreach (var (entry, found) in picked)
-                if (found is null)
-                    throw NoSet(entry.Host!);
-            if (picked.Select(p => p.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
-                throw new CliException($"The arguments pick different key sets ({string.Join(", ", picked.Select(p => Path.GetFileName(p.Path)).Distinct())}); a token comes from one.");
-            return picked[0].Path!;
+                throw new CliException("A path alone doesn't say which key set to use: write it with its host, or pass the set with --set.");
+            List<string> picked = [.. hosts.Select(entry => store.Find(entry) switch
+            {
+                [] => throw NoSet(entry.Host!),
+                [var one] => one,
+                var several => throw new CliException($"The key sets {string.Join(", ", several.Select(Id))} all allow {entry.Host}; pass one with --set <id>."),
+            })];
+            if (picked.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+                throw new CliException($"The arguments pick different key sets ({string.Join(", ", picked.Select(Id).Distinct())}); a token comes from one.");
+            return picked[0];
         }
 
         private OriginToken IssueAndLog(string path, KeySet set, TokenRequest request)
@@ -284,9 +292,9 @@ namespace WebHop.Core.Commands
             {
                 if (!OriginToken.TryParse(target, out var token, out var problem))
                     throw new CliException($"That is not a WebHop token: {problem}.");
-                path = parsed.Get("set")
-                    ?? store.List().FirstOrDefault(p => TryLoad(p)?.Issuer == token.Issuer)
-                    ?? throw new CliException($"No key set in {store.Directory} has issued it (iss {token.Issuer}). Pass the set's file with --set.");
+                path = (parsed.Get("set") is { } named ? SetOption(named) : null)
+                    ?? store.Sets().Where(s => s.Set.Issuer == token.Issuer).Select(s => s.Path).FirstOrDefault()
+                    ?? throw new CliException($"No key set in {store.Directory} has issued it (iss {token.Issuer}). Pass the set with --set.");
                 set = LoadFile(path);
                 if (set.Issuer != token.Issuer)
                     throw new CliException($"{path} hasn't issued it: the set's iss is {set.Issuer}, the token's {token.Issuer}.");
@@ -297,7 +305,7 @@ namespace WebHop.Core.Commands
             {
                 (path, set) = Load(target, parsed);
                 set.RevokeAll(now);
-                revoked = $"Revoked every token issued from {Path.GetFileName(path)} until now.";
+                revoked = $"Revoked every token issued from the key set {Id(path)} until now.";
             }
             else if (parsed.Get("origin") is { } origin)
             {
@@ -310,7 +318,7 @@ namespace WebHop.Core.Commands
                         ids.Add(record.Id);
                 }
                 if (ids.Count == 0)
-                    throw new CliException($"The log of {Path.GetFileName(path)} has no unexpired, unrevoked token of origin {origin}.");
+                    throw new CliException($"The log of the key set {Id(path)} has no unexpired, unrevoked token of origin {origin}.");
                 revoked = $"Revoked {ids.Count} token{(ids.Count == 1 ? "" : "s")} of origin {origin} ({string.Join(", ", ids)}).";
             }
             else
@@ -331,20 +339,28 @@ namespace WebHop.Core.Commands
 
         private (string Path, KeySet Set) Load(string argument, CliArgs parsed)
         {
-            var path = parsed.Get("set") ?? Find(argument);
+            var path = parsed.Get("set") is { } named ? SetOption(named) : Find(argument);
             return (path, LoadFile(path));
         }
 
+        /// <summary>The set a command's argument names: a set file (….json), a set's id, or a host the set allows.</summary>
         private string Find(string argument)
         {
             if (KeySetStore.IsFilePath(argument))
                 return File.Exists(argument) ? Path.GetFullPath(argument) : throw new CliException($"There is no key set file {argument}.");
-            var entry = Argument(argument);
-            return store.Find(argument) ?? throw NoSet(entry.Host ?? argument);
+            return store.ById(argument) ?? FindSet([Argument(argument)]);
         }
 
+        /// <summary>
+        /// --set: a set's id, else a set file's path, whatever its name, as a CI job gets the set as a secret file.
+        /// </summary>
+        private string SetOption(string value) => store.ById(value) ?? Path.GetFullPath(value);
+
+        /// <summary>A set's id: its file's name, which <c>issuer init</c> makes its issuer id.</summary>
+        private static string Id(string path) => Path.GetFileNameWithoutExtension(path);
+
         private CliException NoSet(string host) =>
-            new($"No key set for {host} in {store.Directory}. Create one with `{tool} issuer init {host}`, or pass its file with --set.");
+            new($"No key set in {store.Directory} allows {host}. Create one with `{tool} issuer init {host}`, or pass one with --set.");
 
         private static KeySet LoadFile(string path)
         {
@@ -359,18 +375,6 @@ namespace WebHop.Core.Commands
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 throw new CliException($"Cannot read {path}: {ex.Message}");
-            }
-        }
-
-        private static KeySet? TryLoad(string path)
-        {
-            try
-            {
-                return KeySet.Load(path);
-            }
-            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
-            {
-                return null;
             }
         }
 
@@ -400,6 +404,47 @@ namespace WebHop.Core.Commands
             }
         }
 
+        /// <summary>
+        /// --gateway in its shortest form, or null without it. A URL's scheme must be that of the set's hosts, as
+        /// origins take theirs from aud.
+        /// </summary>
+        private static GatewayLocation? GatewayArgument(string? value, IReadOnlyList<AudienceEntry> allow)
+        {
+            if (value is null)
+                return null;
+            if (!GatewayLocation.TryParseArgument(value, out var location, out var scheme, out var problem))
+                throw new CliException($"--gateway: {problem}.");
+            if (scheme is not null && allow.FirstOrDefault(a => !a.IsPath && a.Scheme != scheme) is { } other)
+                throw new CliException($"--gateway is an {scheme}:// URL, but the set serves {other}: origins take the scheme from what they serve, so leave it out or match it.");
+            return location;
+        }
+
+        /// <summary>Where an origin of the set's first host opens its tunnels, and which setup that suits.</summary>
+        private static string WhereOriginsConnect(KeySet set)
+        {
+            // An origin of the first host the set allows, or with a hub of its first wildcard, which the hub is for;
+            // app1 for the * of a wildcard
+            var hosts = set.Allow.Where(a => !a.IsPath).ToList();
+            var sample = (set.Gateway.IsHub ? hosts.FirstOrDefault(a => a.IsPattern) : null) ?? hosts[0];
+            var site = sample.ConnectUri("app1")!;
+            var gateway = set.GatewayFor([sample]);
+            string where;
+            try
+            {
+                where = gateway.Resolve(site).AbsoluteUri;
+            }
+            catch (FormatException ex)
+            {
+                where = $"nowhere without --gateway: {ex.Message}";
+            }
+
+            var origin = site.GetLeftPart(UriPartial.Authority);
+            if (gateway.IsHub)
+                return $"An origin of {origin} opens its tunnels at {where}, the hub. That suits Caddy with on-demand TLS, whose ask URL is http://<gateway>{set.Gateway.Path}/ask.";
+            var hint = !set.Gateway.IsHub && set.Allow.Any(a => a.IsPattern) ? " For Caddy with on-demand TLS, create the set with --gateway '//*' instead." : "";
+            return $"An origin of {origin} opens its tunnels at {where}, on its own name.{hint}";
+        }
+
         /// <summary>--alg, in any case, or the default.</summary>
         private static string Algorithm(CliArgs parsed) =>
             parsed.Get("alg") is not { } value ? IssuerKey.DefaultAlgorithm
@@ -426,28 +471,40 @@ namespace WebHop.Core.Commands
               issuer - create and manage key sets, which sign the tokens of a gateway's origins
 
             USAGE:
-              {tool} issuer init <host> [flags]      a new key set for a gateway; prints whk_… for it
+              {tool} issuer init <host>... [flags]   a new key set for a gateway, allowing those hosts
+                                                     and paths; prints whk_… for it
               {tool} issuer list                     the key sets on this machine
-              {tool} issuer public <host|file>       print the set's whk_… again
-              {tool} issuer rotate <host|file>       a new signing key; the old one only verifies
+              {tool} issuer public <host|id|file>    print the set's whk_… again
+              {tool} issuer rotate <host|id|file>    a new signing key; the old one only verifies
+              {tool} issuer rotate <host|id|file> --drop-old
+                                                     the same, dropping the old keys at once (a
+                                                     leaked set): every token needs issuing again
 
             EXAMPLES:
               {tool} issuer init webhop.example.com
-              {tool} issuer init *.example.com --ept /t-7f3k9q
-              {tool} issuer init example.com/api/v1 --allow /frontend/
+              {tool} issuer init *.example.com *.example.org
+              {tool} issuer init *.example.com --gateway '//*'
+              {tool} issuer init webhop.example.com --gateway /t-7f3k9q
+              {tool} issuer init example.com/api/v1 /frontend/
               {tool} issuer rotate *.example.com --alg ES256
 
             FLAGS:
               --alg string            the new key's algorithm: {string.Join(" or ", IssuerKey.Algorithms)} (default {IssuerKey.DefaultAlgorithm})
-              --allow string          more hosts or paths tokens may claim (repeat or comma-separate)
-              --ept string            the tunnel endpoint (default {Constants.DefaultWebHopEndpoint})
+              --drop-old              with rotate: drop the old keys at once instead of letting them verify
+              --gateway string        where origins open tunnels: a path (/t-7f3k9q), a hub at the
+                                      parent of each wildcard host ('//*', for Caddy's on-demand
+                                      TLS), or a hub's URL (https://hub.example.com/t-7f3k9q)
+                                      (default {Constants.DefaultGatewayPath} on each origin's own name)
               --lifetime duration     how long tokens are valid by default (default 30d)
               --max-lifetime duration the longest a token may be valid (default 90d)
-              --set string            the set's file, instead of one named after the host in
+              --set string            the set's id or file, instead of finding it by host; with
+                                      init, the file to write instead of <id>.json in
                                       {KeySetStore.DefaultDirectory}
 
-            A host picks its own set, else the wildcard one label up (app1.example.com picks
-            *.example.com). Write _.example.com for *.example.com in shells that expand *.
+            Each set is a file named after its random id. A host picks the set that allows it,
+            else the one whose wildcard covers it (app1.example.com picks the set of
+            *.example.com); init lets no two sets allow the same host. Write _.example.com for
+            *.example.com in shells that expand *.
             """;
 
         public static string TokenHelp(string tool) => $"""
@@ -456,10 +513,10 @@ namespace WebHop.Core.Commands
 
             USAGE:
               {tool} token issue <host[/path]|url>... [flags]   a token serving those; prints wh_…
-              {tool} token list <host|file>                     the tokens issued from a set
+              {tool} token list <host|id|file>                  the tokens issued from a set
               {tool} token revoke <token>                       revoke a token; prints the new whk_…
-              {tool} token revoke <host|file> --origin <id>     revoke an origin's tokens, found in the log
-              {tool} token revoke <host|file> --all             revoke every token issued until now
+              {tool} token revoke <host|id|file> --origin <id>  revoke an origin's tokens, found in the log
+              {tool} token revoke <host|id|file> --all          revoke every token issued until now
 
             EXAMPLES:
               {tool} token issue app1.example.com
@@ -472,7 +529,7 @@ namespace WebHop.Core.Commands
               --lifetime duration     how long it's valid, such as 12h or 7d (default: the set's)
               --tunnels int           the most tunnels at once (default {Constants.DefaultTunnels})
               --relative              serve the path on whatever host the origin connects to
-              --set string            the set's file, instead of finding it by host
+              --set string            the set's id or file, instead of finding it by host
               --all                   with revoke: every token of the set
 
             Without a scheme, hosts are https://; write http:// for a gateway without TLS.

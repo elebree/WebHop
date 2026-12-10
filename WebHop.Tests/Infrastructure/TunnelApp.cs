@@ -59,9 +59,20 @@ namespace WebHop.Tests.Infrastructure
             await App.DisposeAsync();
         }
 
+        /// <summary>
+        /// The response header in which the app echoes the origin id the gateway sent it, so that tests see which
+        /// origin answered: the gateway's own response header comes from Debug builds only.
+        /// </summary>
+        public const string OriginIdEcho = "X-Test-Origin-Id";
+
         private static void MapEndpoints(WebApplication app, TunnelApp tunnelApp)
         {
             app.UseWebSockets();
+            app.Use((c, next) =>
+            {
+                c.Response.Headers[OriginIdEcho] = c.Request.Headers[WebHop.Core.Headers.XWebhopOriginId];
+                return next(c);
+            });
 
             app.MapGet("/ping", () => "pong");
             app.MapGet("/api/ping", () => "api-pong");
@@ -72,6 +83,7 @@ namespace WebHop.Tests.Infrastructure
                 host = c.Request.Host.Value,
                 remoteIp = c.Connection.RemoteIpAddress?.ToString(),
                 traceIdentifier = c.TraceIdentifier,
+                requestId = c.Request.Headers[WebHop.Core.Headers.XWebhopRequestId].ToString(),
                 forwardedFor = c.Request.Headers["X-Forwarded-For"].ToString(),
             });
 

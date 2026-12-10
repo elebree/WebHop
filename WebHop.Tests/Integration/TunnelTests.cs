@@ -24,8 +24,40 @@ namespace WebHop.Tests.Integration
 
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("pong"));
-            Assert.That(response.Headers.GetValues(Headers.XWebhopOriginId).Single(), Is.EqualTo(app.Server.OriginId));
+            Assert.That(response.Headers.GetValues(TunnelApp.OriginIdEcho).Single(), Is.EqualTo(app.Server.OriginId));
             Assert.That(app.Server.Status.State, Is.EqualTo(WebHopConnectionState.Online));
+        }
+
+        [Test]
+        public async Task Visitors_see_webhops_headers_in_a_debug_build_only()
+        {
+            await using var gateway = await TestGateway.StartAsync();
+            await using var app = await TunnelApp.StartAsync(gateway);
+            await app.WaitForTunnelsAsync();
+
+            using var response = await gateway.Client.GetAsync("/ping");
+
+#if DEBUG
+            Assert.That(response.Headers.GetValues(Headers.XWebhopOriginId).Single(), Is.EqualTo(app.Server.OriginId));
+            Assert.That(response.Headers.Contains(Headers.XWebhopRequestId), Is.True);
+#else
+            Assert.That(response.Headers.Contains(Headers.XWebhopOriginId), Is.False);
+            Assert.That(response.Headers.Contains(Headers.XWebhopRequestId), Is.False);
+#endif
+        }
+
+        [Test]
+        public async Task Visitors_see_no_server_header()
+        {
+            await using var gateway = await TestGateway.StartAsync();
+            await using var app = await TunnelApp.StartAsync(gateway);
+            await app.WaitForTunnelsAsync();
+
+            using var forwarded = await gateway.Client.GetAsync("/ping");
+            using var own = await gateway.Client.GetAsync("/webhop/status");
+
+            Assert.That(forwarded.Headers.Server, Is.Empty, "from the origin");
+            Assert.That(own.Headers.Server, Is.Empty, "from the gateway");
         }
 
         [Test]
@@ -81,7 +113,8 @@ namespace WebHop.Tests.Integration
             Assert.That(info!.Scheme, Is.EqualTo("http"));
             Assert.That(info.Host, Is.EqualTo(new Uri(gateway.Url).Authority));
             Assert.That(info.RemoteIp, Is.EqualTo("127.0.0.1"));
-            Assert.That(info.TraceIdentifier, Is.EqualTo(response.Headers.GetValues(Headers.XWebhopRequestId).Single()));
+            // The gateway's request id, so the app's logs match the gateway's
+            Assert.That(info.TraceIdentifier, Is.Not.Empty.And.EqualTo(info.RequestId));
         }
 
         [Test]
@@ -410,9 +443,9 @@ namespace WebHop.Tests.Integration
         }
 
         [Test]
-        public async Task Tunnels_open_at_the_sets_endpoint()
+        public async Task Tunnels_open_at_the_sets_gateway_path()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("http://127.0.0.1/")], endpoint: "/t-test1");
+            var set = KeySet.Create([AudienceEntry.Parse("http://127.0.0.1/")], GatewayLocation.Parse("/t-test1"));
             await using var gateway = await TestGateway.StartAsync(keys: set);
             await using var app = await TunnelApp.StartAsync(gateway.Url, TestKeys.Token(set: set));
             await app.WaitForTunnelsAsync();
@@ -422,7 +455,7 @@ namespace WebHop.Tests.Integration
             // /webhop is the app's now
             using var response = await gateway.Client.GetAsync("/webhop/status");
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(response.Headers.Contains(Headers.XWebhopOriginId), Is.True);
+            Assert.That(response.Headers.Contains(TunnelApp.OriginIdEcho), Is.True);
         }
 
         [Test]
@@ -532,6 +565,77 @@ namespace WebHop.Tests.Integration
             Assert.That(first.Server.Status.State, Is.EqualTo(WebHopConnectionState.Online));
         }
 
+        [Test]
+        public async Task Through_a_hub_an_origin_serves_its_own_name_and_on_demand_tls_may_ask_for_it()
+        {
+            var port = await ReservePortAsync();
+            // The hub is localhost, the parent of *.localhost
+            var set = KeySet.Create([AudienceEntry.Parse("http://*.localhost/")], GatewayLocation.Parse("//*"));
+            await using var gateway = await TestGateway.StartAsync(port: port, listenHost: "localhost", keys: set);
+            var token = TestKeys.Token(origin: "app1", set: set, audience: ["http://app1.localhost/"]);
+            Assert.That(OriginToken.Parse(token).Gateway.Value, Is.EqualTo("//*"));
+
+            // app1.localhost has too few labels for an origin to take its parent itself, so the test names the hub
+            await using var app = await TunnelApp.StartAsync($"http://localhost:{port}/", token);
+            await app.WaitForTunnelsAsync();
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+
+            Assert.That(await OriginOfAsync(client, $"app1.localhost:{port}"), Is.EqualTo("app1"));
+            Assert.That(app.Server.PublicUrl!.AbsoluteUri, Is.EqualTo("http://app1.localhost/"));
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=app1.localhost"), Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=APP1.localhost."), Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=app2.localhost"), Is.EqualTo(HttpStatusCode.NotFound));
+            // The hub itself, which the key set fixes
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=localhost"), Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await StatusAsync(client, "/webhop/ask"), Is.EqualTo(HttpStatusCode.BadRequest));
+            // A visitor the proxy in front names is not on a private network
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=app1.localhost", forwardedFor: "203.0.113.7"), Is.EqualTo(HttpStatusCode.Forbidden));
+
+            await app.App.StopAsync();
+            await Eventually.TrueAsync(() => gateway.Registry.OriginCount == 0, "origin disconnected");
+            Assert.That(await StatusAsync(client, "/webhop/ask?domain=app1.localhost"), Is.EqualTo(HttpStatusCode.NotFound));
+        }
+
+        [Test]
+        public async Task On_a_hub_a_token_for_a_path_alone_is_refused()
+        {
+            var port = await ReservePortAsync();
+            var set = KeySet.Create([AudienceEntry.Parse("http://*.localhost/"), AudienceEntry.Parse("/api/")], GatewayLocation.Parse("//*"));
+            await using var gateway = await TestGateway.StartAsync(port: port, listenHost: "localhost", keys: set);
+
+            await using var tunnel = await RawTunnel.OpenAsync(gateway, TestKeys.Token(set: set, audience: ["/api/"]), host: "localhost");
+
+            Assert.That(tunnel.Status, Is.EqualTo(HttpStatusCode.Forbidden));
+        }
+
+        [Test]
+        public async Task On_a_hub_ask_says_yes_to_the_exact_hosts_in_allow_and_without_a_hub_there_is_no_ask()
+        {
+            AudienceEntry[] allow = [AudienceEntry.Parse("http://127.0.0.1/"), AudienceEntry.Parse("https://webhop.example.net/drop/"),
+                AudienceEntry.Parse("https://*.example.test/"), AudienceEntry.Parse("/api/")];
+
+            await using (var hub = await TestGateway.StartAsync(keys: KeySet.Create(allow, GatewayLocation.Parse("//*/t-test1"))))
+            {
+                Assert.That(await StatusAsync(hub.Client, "/t-test1/ask?domain=webhop.example.net"), Is.EqualTo(HttpStatusCode.OK));
+                Assert.That(await StatusAsync(hub.Client, "/t-test1/ask?domain=example.test"), Is.EqualTo(HttpStatusCode.OK));
+                // A wildcard fixes no name
+                Assert.That(await StatusAsync(hub.Client, "/t-test1/ask?domain=app1.example.test"), Is.EqualTo(HttpStatusCode.NotFound));
+            }
+
+            // Without a hub the request falls through to the error pages, like any request no origin serves
+            await using var gateway = await TestGateway.StartAsync(keys: KeySet.Create(allow, GatewayLocation.Parse("/t-test1")));
+            Assert.That(await StatusAsync(gateway.Client, "/t-test1/ask?domain=webhop.example.net"), Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+        }
+
+        private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string path, string? forwardedFor = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (forwardedFor is not null)
+                request.Headers.Add("X-Forwarded-For", forwardedFor);
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
         // A free port, by starting and stopping a gateway on it
         private static async Task<int> ReservePortAsync()
         {
@@ -546,9 +650,9 @@ namespace WebHop.Tests.Integration
             request.Headers.Host = host;
             using var response = await client.SendAsync(request);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), host + path);
-            return response.Headers.GetValues(Headers.XWebhopOriginId).Single();
+            return response.Headers.GetValues(TunnelApp.OriginIdEcho).Single();
         }
 
-        private sealed record InfoResponse(string Scheme, string Host, string? RemoteIp, string TraceIdentifier, string ForwardedFor);
+        private sealed record InfoResponse(string Scheme, string Host, string? RemoteIp, string TraceIdentifier, string RequestId, string ForwardedFor);
     }
 }

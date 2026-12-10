@@ -9,8 +9,19 @@ namespace WebHop.Tests.Core
     {
         private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_795_046_400);
 
-        private static KeySet Wildcard(string? endpoint = null, string? algorithm = null) =>
-            KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], endpoint, algorithm: algorithm);
+        private static KeySet Wildcard(string? gateway = null, string? algorithm = null) =>
+            KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], gateway is null ? null : GatewayLocation.Parse(gateway), algorithm: algorithm);
+
+        /// <summary>A set allowing <paramref name="allow"/>, with <paramref name="gateway"/> as its gw.</summary>
+        private static KeySet Create(string[] allow, string gateway) =>
+            KeySet.Create(allow.Select(AudienceEntry.Parse), GatewayLocation.Parse(gateway));
+
+        /// <summary>The token's gw claim as issued; null when left out.</summary>
+        private static string? Gw(OriginToken token)
+        {
+            using var payload = JsonDocument.Parse(Base64UrlEncoder.Decode(token.Jwt.Split('.')[1]));
+            return payload.RootElement.TryGetProperty("gw", out var gw) ? gw.GetString() : null;
+        }
 
         [Test]
         public void A_new_set_has_one_signing_key_and_a_random_issuer()
@@ -23,7 +34,8 @@ namespace WebHop.Tests.Core
                 Assert.That(set.Keys, Has.Count.EqualTo(1));
                 Assert.That(set.SigningKey, Is.SameAs(set.Keys[0]));
                 Assert.That(set.IsPrivate, Is.True);
-                Assert.That(set.Endpoint, Is.EqualTo(Constants.DefaultWebHopEndpoint));
+                Assert.That(set.Gateway, Is.EqualTo(GatewayLocation.Default));
+                Assert.That(set.HubHosts, Is.Empty);
                 Assert.That(set.Lifetime, Is.EqualTo(TimeSpan.FromDays(30)));
                 Assert.That(set.MaxLifetime, Is.EqualTo(TimeSpan.FromDays(90)));
             }
@@ -79,7 +91,7 @@ namespace WebHop.Tests.Core
             var path = Path.Combine(Path.GetTempPath(), "webhop-tests-" + Guid.NewGuid().ToString("N"), "_.example.com.json");
             try
             {
-                var set = KeySet.Create([AudienceEntry.Parse("https://*.example.com/"), AudienceEntry.Parse("/api/")], "/t-test1",
+                var set = KeySet.Create([AudienceEntry.Parse("https://*.example.com/"), AudienceEntry.Parse("/api/")], GatewayLocation.Parse("//*/t-test1"),
                     TimeSpan.FromDays(7), TimeSpan.FromDays(14));
                 set.DenyToken("000000000001");
                 set.RevokeAll(Now);
@@ -91,7 +103,8 @@ namespace WebHop.Tests.Core
                 {
                     Assert.That(loaded.ToJson(), Is.EqualTo(set.ToJson()));
                     Assert.That(loaded.IsPrivate, Is.True);
-                    Assert.That(loaded.Endpoint, Is.EqualTo("/t-test1"));
+                    Assert.That(loaded.Gateway.Value, Is.EqualTo("//*/t-test1"));
+                    Assert.That(loaded.HubHosts, Is.EqualTo(new[] { "example.com" }));
                     Assert.That(loaded.Lifetime, Is.EqualTo(TimeSpan.FromDays(7)));
                     Assert.That(loaded.Deny, Is.EqualTo(new[] { "000000000001" }));
                     Assert.That(loaded.IssuedAfter, Is.EqualTo(Now.AddSeconds(1)));
@@ -161,9 +174,127 @@ namespace WebHop.Tests.Core
             var parts = token.Jwt.Split('.');
             Assert.That(Base64UrlEncoder.Decode(parts[0]), Is.EqualTo($$"""{"alg":"{{algorithm}}","typ":"webhop+jwt","kid":"{{set.Keys[0].KeyId}}"}"""));
             Assert.That(Base64UrlEncoder.Decode(parts[1]), Is.EqualTo(
-                $$"""{"iss":"{{set.Issuer}}","sub":"app1","aud":"https://app1.example.com/","ept":"/t-test1","tun":5,"iat":1795046400,"exp":1797638400,"jti":"{{token.Id}}"}"""));
+                $$"""{"iss":"{{set.Issuer}}","sub":"app1","aud":"https://app1.example.com/","gw":"/t-test1","tun":5,"iat":1795046400,"exp":1797638400,"jti":"{{token.Id}}"}"""));
             Assert.That(Base64UrlEncoder.DecodeBytes(parts[2]), Has.Length.EqualTo(signatureSize));
             Assert.That(token.Value, Does.StartWith("wh_eyJ"));
+        }
+
+        [Test]
+        public void A_hub_at_the_parent_is_the_parent_of_every_wildcard()
+        {
+            var set = Create(
+                ["https://*.example.com/", "https://*.example.org/robots.txt", "https://myapp.example.net/", "https://*.example.com/drop/"],
+                "//*");
+
+            Assert.That(set.HubHosts, Is.EqualTo(new[] { "example.com", "example.org" }));
+            Assert.That(set.IsHub("example.org"), Is.True);
+            Assert.That(set.IsHub("app1.example.com"), Is.False);
+        }
+
+        [Test]
+        public void Fixed_hosts_are_the_exact_hosts_in_allow_and_the_hubs()
+        {
+            string[] allow = ["https://*.example.com/", "https://webhop.example.net/drop/", "/api/", "https://*.example.org/robots.txt"];
+
+            Assert.That(Create(allow, "//*").FixedHosts, Is.EqualTo(new[] { "webhop.example.net", "example.com", "example.org" }));
+            Assert.That(Create(allow, "//hub.example.com:8443").FixedHosts, Is.EqualTo(new[] { "webhop.example.net", "hub.example.com" }));
+            Assert.That(Create(allow, "/t-test1").FixedHosts, Is.EqualTo(new[] { "webhop.example.net" }));
+            Assert.That(Create(["https://webhop.example.net/", "https://webhop.example.net/drop/"], "//webhop.example.net").FixedHosts,
+                Is.EqualTo(new[] { "webhop.example.net" }));
+        }
+
+        [TestCase("https://app1.example.com/", "//*/t-test1")]
+        [TestCase("https://*.example.com/robots.txt", "//*/t-test1")]
+        [TestCase("https://myapp.example.net/", "/t-test1")]
+        [TestCase("/api/", "/t-test1")]
+        public void Only_tokens_under_a_wildcard_get_the_parent(string audience, string gw)
+        {
+            var set = Create(["https://*.example.com/", "https://myapp.example.net/", "/api/"], "//*/t-test1");
+
+            Assert.That(Gw(set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse(audience)] }, Now)), Is.EqualTo(gw));
+        }
+
+        [TestCase("https://app1.example.com/", "//hub.example.com/t-test1")]
+        [TestCase("https://myapp.example.net/", "/t-test1")]
+        [TestCase("/api/", "/t-test1")]
+        public void Only_tokens_under_a_wildcard_go_through_a_named_hub(string audience, string gw)
+        {
+            var set = Create(["https://*.example.com/", "https://myapp.example.net/", "/api/"], "//hub.example.com/t-test1");
+
+            Assert.That(Gw(set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse(audience)] }, Now)), Is.EqualTo(gw));
+        }
+
+        [Test]
+        public void A_hub_at_the_parent_goes_without_its_path_when_that_is_the_default()
+        {
+            var set = Create(["https://*.example.com/", "https://myapp.example.net/"], "//*");
+
+            Assert.That(Gw(set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://app1.example.com/")] }, Now)), Is.EqualTo("//*"));
+            Assert.That(Gw(set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://myapp.example.net/")] }, Now)), Is.Null);
+        }
+
+        [Test]
+        public void No_token_may_claim_a_named_hubs_name()
+        {
+            var set = Create(["https://*.example.com/"], "//hub.example.com");
+
+            Assert.That(set.HubHosts, Is.EqualTo(new[] { "hub.example.com" }));
+            Assert.That(Gw(set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://app1.example.com/")] }, Now)), Is.EqualTo("//hub.example.com"));
+            foreach (var audience in new[] { "https://hub.example.com/", "https://hub.example.com/x/", "https://*.example.com/robots.txt" })
+            {
+                var error = Assert.Throws<ArgumentException>(() => set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse(audience)] }, Now));
+                Assert.That(error.Message, Does.Contain("hub.example.com"));
+            }
+        }
+
+        [TestCase("//*", "https://example.com/")]
+        [TestCase("//hub.example.com", "https://hub.example.com/")]
+        public void A_token_may_claim_the_hubs_name_when_allow_lists_it(string gw, string hubSite)
+        {
+            var set = Create(["https://*.example.com/", hubSite], gw);
+
+            var token = set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse(hubSite)] }, Now);
+
+            // Its origin connects on the hub, its own name
+            Assert.That(token.TunnelUri(null)!.AbsoluteUri, Is.EqualTo(new Uri(hubSite).GetLeftPart(UriPartial.Authority).Replace("https", "wss") + "/webhop"));
+        }
+
+        [Test]
+        public void A_pattern_never_claims_a_named_hub_even_when_allow_lists_it()
+        {
+            var set = Create(["https://*.example.com/", "https://hub.example.com/"], "//hub.example.com");
+
+            Assert.Throws<ArgumentException>(() => set.Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://*.example.com/robots.txt")] }, Now));
+        }
+
+        [Test]
+        public void A_hub_at_the_parent_needs_a_wildcard()
+        {
+            Assert.Throws<ArgumentException>(() => Create(["https://webhop.example.com/"], "//*"));
+
+            var json = Wildcard().ToPublicJson().Replace("\"allow\":[\"https://*.example.com/\"]", "\"gw\":\"//*\",\"allow\":[\"https://webhop.example.com/\"]");
+            var error = Assert.Throws<FormatException>(() => KeySet.Parse(json));
+            Assert.That(error.Message, Does.Contain("wildcard"));
+        }
+
+        [Test]
+        public void Gw_is_in_the_public_set()
+        {
+            var set = Create(["https://*.example.com/"], "//*/t-test1");
+
+            Assert.That(set.ToPublicJson(), Does.Contain("\"gw\":\"//*/t-test1\""));
+            Assert.That(KeySet.Parse(set.Encode()).Gateway, Is.EqualTo(set.Gateway));
+            Assert.That(Wildcard().ToPublicJson(), Does.Not.Contain("\"gw\""));
+        }
+
+        [TestCase("\"gw\":\"webhop\"")]
+        [TestCase("\"gw\":\"//*:443\"")]
+        [TestCase("\"gw\":7")]
+        public void A_set_with_a_bad_gw_is_refused(string member)
+        {
+            var json = Wildcard().ToPublicJson().Replace("\"allow\"", member + ",\"allow\"");
+
+            Assert.That(Assert.Throws<FormatException>(() => KeySet.Parse(json)).Message, Does.Contain("gw"));
         }
 
         [Test]
@@ -172,7 +303,7 @@ namespace WebHop.Tests.Core
             var token = Wildcard().Issue(new TokenRequest { Audience = [AudienceEntry.Parse("https://app1.example.com/")], Tunnels = 3 }, Now);
 
             var payload = Base64UrlEncoder.Decode(token.Jwt.Split('.')[1]);
-            Assert.That(payload, Does.Not.Contain("\"ept\"").And.Not.Contain("\"tun\"").And.Not.Contain("\"sub\""));
+            Assert.That(payload, Does.Not.Contain("\"gw\"").And.Not.Contain("\"tun\"").And.Not.Contain("\"sub\""));
             Assert.That(token.Id, Does.Match("^[a-z0-9]{12}$"));
             Assert.That(token.Subject, Is.EqualTo(token.Id));
         }

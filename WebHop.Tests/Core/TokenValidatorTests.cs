@@ -638,6 +638,52 @@ namespace WebHop.Tests.Core
             Assert.That(refusal is null, Is.EqualTo(accepted), refusal);
         }
 
+        [TestCase("https://app1.example.com/", "example.com", true)]
+        [TestCase("https://app1.example.com/", "app1.example.com", true)]
+        [TestCase("https://app1.example.com/", "app2.example.com", false)]
+        [TestCase("https://*.example.com/robots.txt", "example.com", true)]
+        [TestCase("https://app1.example.org/", "example.com", false)]
+        [TestCase("/api/", "example.com", false)]
+        public void On_a_hub_tunnels_arrive_for_every_name_within_allow(string audience, string host, bool accepted)
+        {
+            var hub = KeySet.Create([AudienceEntry.Parse("https://*.example.com/"), AudienceEntry.Parse("/api/")], GatewayLocation.Parse("//*"), algorithm: algorithm);
+            var claims = TestKeys.Claims(hub);
+            claims["aud"] = audience;
+
+            var refusal = new TokenValidator(hub).CheckHost(OriginToken.Parse(TestKeys.Sign(claims, hub)), host);
+
+            Assert.That(refusal is null, Is.EqualTo(accepted), refusal);
+        }
+
+        [TestCase("https://hub.example.com/")]
+        [TestCase("https://*.example.com/robots.txt")]
+        public void No_token_may_serve_a_named_hub(string audience)
+        {
+            var hub = KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], GatewayLocation.Parse("//hub.example.com"), algorithm: algorithm);
+            var claims = TestKeys.Claims(hub);
+            claims["aud"] = audience;
+            var token = OriginToken.Parse(TestKeys.Sign(claims, hub));
+
+            Assert.That(new TokenValidator(hub).CheckHost(token, "hub.example.com"), Does.Contain("hub's name"));
+            Assert.That(new TokenValidator(hub).CheckHost(token, "app1.example.com"), Does.Contain("hub's name"));
+        }
+
+        [TestCase("//*", "https://example.com/", "example.com", true)]
+        [TestCase("//hub.example.com", "https://hub.example.com/", "hub.example.com", true)]
+        [TestCase("//hub.example.com", "https://*.example.com/robots.txt", "hub.example.com", false)]
+        [TestCase("//*", "/api/", "example.com", false)]
+        public void A_token_may_serve_the_hubs_name_when_allow_lists_it(string gw, string audience, string host, bool accepted)
+        {
+            var hub = KeySet.Create([AudienceEntry.Parse("https://*.example.com/"), AudienceEntry.Parse("https://example.com/"),
+                AudienceEntry.Parse("https://hub.example.com/"), AudienceEntry.Parse("/api/")], GatewayLocation.Parse(gw), algorithm: algorithm);
+            var claims = TestKeys.Claims(hub);
+            claims["aud"] = audience;
+
+            var refusal = new TokenValidator(hub).CheckHost(OriginToken.Parse(TestKeys.Sign(claims, hub)), host);
+
+            Assert.That(refusal is null, Is.EqualTo(accepted), refusal);
+        }
+
         [Test]
         public void Every_entry_must_fall_within_allow()
         {

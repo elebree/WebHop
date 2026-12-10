@@ -21,8 +21,8 @@ namespace WebHop.CLI
         /// <summary>--lifetime, with --url: how long its token is valid.</summary>
         public TimeSpan? Lifetime { get; init; }
 
-        /// <summary>--set, with --url: the key set's file, instead of finding it by host.</summary>
-        public string? SetPath { get; init; }
+        /// <summary>--set, with --url: the key set's id or file, instead of finding it by host.</summary>
+        public string? Set { get; init; }
         public string? HostHeader { get; init; }
         public int? Connections { get; init; }
         public LogTarget Log { get; init; }
@@ -60,7 +60,7 @@ namespace WebHop.CLI
                 Lifetime = parsed.Get("lifetime") is { } lifetime
                     ? Durations.TryParse(lifetime, out var duration) ? duration : throw new CliException($"--lifetime takes a number and a unit, such as 30m, 12h or 7d, not `{lifetime}`.")
                     : null,
-                SetPath = parsed.Get("set") is { } set ? Path.GetFullPath(set) : null,
+                Set = parsed.Get("set"),
                 HostHeader = parsed.Get("host-header"),
                 Connections = parsed.Get("connections") is { } c
                     ? int.TryParse(c, out var n) && n > 0 ? n : throw new CliException("--connections needs a positive number.")
@@ -108,14 +108,14 @@ namespace WebHop.CLI
 
         /// <summary>
         /// A gateway URL overriding the token's host: scheme, host and port only, as the token says what to
-        /// serve (aud) and where tunnels connect (ept).
+        /// serve (aud) and its gateway path (gw).
         /// </summary>
         public static Uri ParseGateway(string value)
         {
             if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "ws" or "wss"))
                 throw new CliException($"`{value}` is not a gateway URL, for example https://my-gateway.azurewebsites.net/");
             if (uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.Fragment.Length > 0)
-                throw new CliException($"The gateway URL {value} has a path. It takes the scheme, host and port only: the token's aud says what to serve, and its ept where tunnels connect.");
+                throw new CliException($"The gateway URL {value} has a path. It takes the scheme, host and port only: the token's aud says what to serve, and its gw the gateway path.");
 
             return new Uri(uri.GetLeftPart(UriPartial.Authority) + "/");
         }

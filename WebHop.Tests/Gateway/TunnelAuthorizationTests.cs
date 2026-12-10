@@ -32,7 +32,7 @@ namespace WebHop.Tests.Gateway
         {
             var authorization = Create(TestKeys.Set.Encode());
 
-            Assert.That(authorization.Endpoint, Is.EqualTo(Constants.DefaultWebHopEndpoint));
+            Assert.That(authorization.GatewayPath, Is.EqualTo(Constants.DefaultGatewayPath));
             Assert.That(authorization.Validate(TestKeys.Token()).IsValid, Is.True);
         }
 
@@ -73,11 +73,11 @@ namespace WebHop.Tests.Gateway
         }
 
         [Test]
-        public void The_tunnel_endpoint_comes_from_the_set()
+        public void The_gateway_path_comes_from_the_set()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")], endpoint: "/t-7f3k9q");
+            var set = KeySet.Create([AudienceEntry.Parse("/")], GatewayLocation.Parse("/t-7f3k9q"));
 
-            Assert.That(Create(set.Encode()).Endpoint, Is.EqualTo("/t-7f3k9q"));
+            Assert.That(Create(set.Encode()).GatewayPath, Is.EqualTo("/t-7f3k9q"));
         }
 
         [Test]

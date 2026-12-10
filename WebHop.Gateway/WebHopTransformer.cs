@@ -5,8 +5,8 @@ using WebHop.Core;
 namespace WebHop.Gateway
 {
     /// <summary>
-    /// Preserves the original Host and adds the forwarding and WebHop tracking headers.
-    /// X-Forwarded-* are always overwritten, so origins can trust them.
+    /// Preserves the original Host and adds the forwarding and WebHop tracking headers to requests, and in a Debug
+    /// build the tracking headers to responses too. X-Forwarded-* are always overwritten, so origins can trust them.
     /// </summary>
     public sealed class WebHopTransformer(string originId) : HttpTransformer
     {
@@ -31,6 +31,9 @@ namespace WebHop.Gateway
             SetHeader(proxyRequest, Headers.XWebhopRequestId, context.TraceIdentifier);
         }
 
+#if DEBUG
+        // In a Debug build visitors see which origin answered, and the request id in the logs. A Release build leaves
+        // them out, so that responses give away neither the gateway nor its origins' ids.
         public override async ValueTask<bool> TransformResponseAsync(
             HttpContext context, HttpResponseMessage? proxyResponse, CancellationToken ct)
         {
@@ -39,6 +42,7 @@ namespace WebHop.Gateway
             context.Response.Headers[Headers.XWebhopRequestId] = context.TraceIdentifier;
             return result;
         }
+#endif
 
         private static void SetHeader(HttpRequestMessage request, string name, string? value)
         {

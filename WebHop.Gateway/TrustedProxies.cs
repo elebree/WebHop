@@ -44,6 +44,23 @@ namespace WebHop.Gateway
 #endif
         }
 
+        /// <summary>Whether <paramref name="address"/> is on loopback or a private network, as a proxy the gateway believes is.</summary>
+        public static bool IsPrivate(IPAddress? address) =>
+            address is not null && Networks.Any(n => Contains(IPAddress.Parse(n.Prefix), n.Length, address));
+
+        private static bool Contains(IPAddress prefix, int length, IPAddress address)
+        {
+            if (prefix.AddressFamily != address.AddressFamily)
+                return false;
+            var a = address.GetAddressBytes();
+            var p = prefix.GetAddressBytes();
+            var whole = length / 8;
+            if (!a.AsSpan(0, whole).SequenceEqual(p.AsSpan(0, whole)))
+                return false;
+            var mask = (byte)(0xFF << (8 - length % 8));
+            return length % 8 == 0 || (a[whole] & mask) == (p[whole] & mask);
+        }
+
         /// <summary>
         /// Whether ASPNETCORE_FORWARDEDHEADERS_ENABLED is set. ASP.NET Core then believes every proxy, with a
         /// middleware of its own: for a proxy that connects from a public address, such as a CDN. The gateway leaves

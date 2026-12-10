@@ -20,6 +20,8 @@ namespace WebHop.Gateway
             builder.WebHost.ConfigureKestrel(options =>
             {
                 options.Limits.MaxRequestBodySize = null;
+                // No "Server: Kestrel" on the gateway's own answers, such as its 503s
+                options.AddServerHeader = false;
             });
             // Under IIS (Azure App Service on Windows, in-process) requests are served by IIS's server instead of Kestrel
             builder.Services.Configure<IISServerOptions>(options =>

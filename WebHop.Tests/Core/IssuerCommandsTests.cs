@@ -12,7 +12,11 @@ namespace WebHop.Tests.Core
         private StringWriter error = null!;
         private DateTimeOffset now;
 
-        private string SetPath => Path.Combine(directory, "_.example.com.json");
+        /// <summary>The set files init wrote to the directory.</summary>
+        private string[] SetFiles => Directory.Exists(directory) ? Directory.GetFiles(directory, "*.json") : [];
+
+        /// <summary>The one set file init wrote.</summary>
+        private string SetPath => SetFiles.Single();
 
         [SetUp]
         public void SetUp()
@@ -29,7 +33,7 @@ namespace WebHop.Tests.Core
         }
 
         [Test]
-        public void Init_writes_the_set_named_after_its_host_and_prints_the_public_set_alone()
+        public void Init_writes_the_set_named_after_its_id_and_prints_the_public_set_alone()
         {
             var exitCode = Issuer("init", "*.example.com");
 
@@ -37,6 +41,7 @@ namespace WebHop.Tests.Core
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(exitCode, Is.Zero);
+                Assert.That(Path.GetFileName(SetPath), Is.EqualTo(set.Issuer + ".json"));
                 Assert.That(set.IsPrivate, Is.True);
                 Assert.That(set.Allow.Select(a => a.Value), Is.EqualTo(new[] { "https://*.example.com/" }));
                 Assert.That(output.ToString().Trim(), Does.StartWith(Constants.KeySetPrefix).And.Not.Contain("\n"));
@@ -46,40 +51,146 @@ namespace WebHop.Tests.Core
         }
 
         [Test]
-        public void Init_takes_more_allow_entries_the_endpoint_and_lifetimes()
+        public void Init_takes_every_entry_the_gateway_and_lifetimes()
         {
-            Issuer("init", "example.com/api/v1", "--allow", "/frontend/,app2.example.com", "--allow", "/status", "--ept", "/t-7f3k9q",
+            Issuer("init", "/frontend/", "example.com/api/v1", "app2.example.com", "/status", "/frontend", "--gateway", "/t-7f3k9q",
                 "--lifetime", "7d", "--max-lifetime", "30d");
 
-            var set = KeySet.Load(Path.Combine(directory, "example.com.json"));
+            var set = KeySet.Load(SetPath);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(set.Allow.Select(a => a.Value), Is.EqualTo(new[] { "https://example.com/api/v1", "/frontend/", "https://app2.example.com/", "/status" }));
-                Assert.That(set.Endpoint, Is.EqualTo("/t-7f3k9q"));
+                Assert.That(set.Allow.Select(a => a.Value), Is.EqualTo(new[] { "/frontend/", "https://example.com/api/v1", "https://app2.example.com/", "/status", "/frontend" }));
+                Assert.That(set.Gateway.Value, Is.EqualTo("/t-7f3k9q"));
                 Assert.That(set.Lifetime, Is.EqualTo(TimeSpan.FromDays(7)));
                 Assert.That(set.MaxLifetime, Is.EqualTo(TimeSpan.FromDays(30)));
             }
         }
 
-        [TestCase("--ept", "t-7f3k9q")]
+        [TestCase("--gateway", "t-7f3k9q")]
+        [TestCase("--gateway", "//hub.example.com/x?y")]
+        [TestCase("--gateway", "http://hub.example.com")]
         [TestCase("--lifetime", "30")]
         [TestCase("--lifetime", "100d")]
         public void Init_rejects_bad_settings(string flag, string value)
         {
             Assert.Throws<CliException>(() => Issuer("init", "*.example.com", flag, value));
-            Assert.That(File.Exists(SetPath), Is.False);
+            Assert.That(SetFiles, Is.Empty);
         }
 
         [Test]
-        public void Init_never_overwrites_a_set()
+        public void Init_makes_a_hub_at_the_parent_and_says_where_origins_connect()
+        {
+            Issuer("init", "*.example.com", "--gateway", "//*");
+
+            var set = KeySet.Load(SetPath);
+            Assert.That(set.Gateway.Value, Is.EqualTo("//*"));
+            Assert.That(error.ToString(), Does.Contain("https://app1.example.com").And.Contain("wss://example.com/webhop").And.Contain("/webhop/ask"));
+
+            Token("issue", "app1.example.com");
+            Assert.That(OriginToken.Parse(output.ToString().Trim()).Gateway.Value, Is.EqualTo("//*"));
+        }
+
+        [Test]
+        public void Init_keeps_the_shortest_form_of_a_named_hub()
+        {
+            Issuer("init", "*.example.com", "--gateway", "https://hub.example.com:443/webhop/");
+
+            Assert.That(KeySet.Load(SetPath).Gateway.Value, Is.EqualTo("//hub.example.com"));
+            Assert.That(error.ToString(), Does.Contain("wss://hub.example.com/webhop"));
+        }
+
+        [Test]
+        public void With_a_named_hub_init_says_where_an_origin_under_a_wildcard_connects()
+        {
+            Issuer("init", "webhop.example.net", "*.example.com", "--gateway", "https://hub.example.com");
+
+            Assert.That(error.ToString(), Does.Contain("https://app1.example.com opens its tunnels at wss://hub.example.com/webhop, the hub")
+                .And.Not.Contain("--gateway '//*'"));
+        }
+
+        [Test]
+        public void Without_a_hub_init_says_origins_connect_on_their_own_names()
         {
             Issuer("init", "*.example.com");
-            var before = File.ReadAllText(SetPath);
 
-            var failure = Assert.Throws<CliException>(() => Issuer("init", "_.example.com"));
+            Assert.That(error.ToString(), Does.Contain("wss://app1.example.com/webhop").And.Contain("--gateway '//*'"));
+        }
 
-            Assert.That(failure.Message, Does.Contain("exists"));
-            Assert.That(File.ReadAllText(SetPath), Is.EqualTo(before));
+        [Test]
+        public void A_hub_at_the_parent_needs_a_wildcard_host()
+        {
+            var failure = Assert.Throws<CliException>(() => Issuer("init", "webhop.example.com", "--gateway", "//*"));
+
+            Assert.That(failure.Message, Does.Contain("wildcard"));
+            Assert.That(SetFiles, Is.Empty);
+        }
+
+        [Test]
+        public void List_shows_the_gateway_and_the_hub()
+        {
+            Issuer("init", "*.example.com", "--gateway", "//*/t-7f3k9q");
+
+            Issuer("list");
+
+            Assert.That(output.ToString(), Does.Contain("gw       //*/t-7f3k9q").And.Contain("hub      example.com"));
+        }
+
+        [Test]
+        public void Init_needs_a_host()
+        {
+            var failure = Assert.Throws<CliException>(() => Issuer("init", "/api/", "/frontend/"));
+
+            Assert.That(failure.Message, Does.Contain("Name a host"));
+            Assert.That(SetFiles, Is.Empty);
+        }
+
+        [Test]
+        public void Init_refuses_a_host_another_set_allows_but_not_one_under_its_wildcard()
+        {
+            Issuer("init", "*.example.com");
+            var path = SetPath;
+            var before = File.ReadAllText(path);
+
+            var failure = Assert.Throws<CliException>(() => Issuer("init", "app1.example.org", "_.example.com/robots.txt"));
+
+            Assert.That(failure.Message, Does.Contain("allows *.example.com already").And.Contain(Path.GetFileNameWithoutExtension(path)));
+            Assert.That(File.ReadAllText(path), Is.EqualTo(before));
+            Assert.That(SetFiles, Has.Length.EqualTo(1));
+
+            Issuer("init", "app1.example.com");
+            var exact = KeySet.Parse(output.ToString());
+            Token("issue", "app1.example.com");
+            Assert.That(OriginToken.Parse(output.ToString().Trim()).Issuer, Is.EqualTo(exact.Issuer));
+        }
+
+        [Test]
+        public void A_set_is_picked_by_any_host_it_allows_by_its_id_or_by_its_file()
+        {
+            Issuer("init", "app1.example.com", "*.example.org");
+            var printed = output.ToString().Trim();
+            var id = KeySet.Parse(printed).Issuer;
+
+            foreach (var argument in new[] { "app1.example.com", "app2.example.org", id, SetPath })
+            {
+                Issuer("public", argument);
+                Assert.That(output.ToString().Trim(), Is.EqualTo(printed), argument);
+            }
+
+            Token("issue", "app2.example.org", "--set", id);
+            Assert.That(OriginToken.Parse(output.ToString().Trim()).Issuer, Is.EqualTo(id));
+        }
+
+        [Test]
+        public void Several_sets_that_allow_a_host_need_set()
+        {
+            Issuer("init", "*.example.com", "--set", Path.Combine(directory, "first.json"));
+            Issuer("init", "*.example.com", "--set", Path.Combine(directory, "second.json"));
+
+            var failure = Assert.Throws<CliException>(() => Token("issue", "app1.example.com"));
+            Token("issue", "app1.example.com", "--set", "second");
+
+            Assert.That(failure.Message, Does.Contain("first, second").And.Contain("--set"));
+            Assert.That(KeySetStore.ReadLog(Path.Combine(directory, "second.json")), Has.Count.EqualTo(1));
         }
 
         [Test]
@@ -213,7 +324,7 @@ namespace WebHop.Tests.Core
             Token("issue", "app1.example.com", "--set", file);
 
             Assert.That(OriginToken.TryParse(output.ToString().Trim(), out _, out _), Is.True);
-            Assert.That(File.Exists(SetPath), Is.False);
+            Assert.That(SetFiles, Is.Empty);
             Assert.That(KeySetStore.ReadLog(file), Has.Count.EqualTo(1));
         }
 
@@ -289,6 +400,25 @@ namespace WebHop.Tests.Core
         }
 
         [Test]
+        public void Rotate_with_drop_old_leaves_no_old_key_to_verify_a_token()
+        {
+            Issuer("init", "*.example.com");
+            Issuer("rotate", "_.example.com");
+            var before = KeySet.Parse(output.ToString().Trim());
+            Token("issue", "app1.example.com");
+            var token = output.ToString().Trim();
+            Assert.That(new TokenValidator(before).Validate(token).IsValid, Is.True);
+
+            Issuer("rotate", "_.example.com", "--drop-old");
+
+            var set = KeySet.Parse(output.ToString().Trim());
+            Assert.That(set.Keys, Has.Count.EqualTo(1));
+            Assert.That(KeySet.Load(SetPath).Keys, Has.Count.EqualTo(1));
+            Assert.That(new TokenValidator(set).Validate(token).IsValid, Is.False);
+            Assert.That(error.ToString(), Does.Contain("issue every token again"));
+        }
+
+        [Test]
         public void Public_prints_the_public_set_again()
         {
             Issuer("init", "*.example.com");
@@ -307,7 +437,7 @@ namespace WebHop.Tests.Core
 
             Issuer("list");
 
-            Assert.That(output.ToString(), Does.Contain("_.example.com.json").And.Contain($"{kid} ML-DSA-65 (signs)").And.Contain("https://*.example.com/"));
+            Assert.That(output.ToString(), Does.Contain(Path.GetFileNameWithoutExtension(SetPath)).And.Contain($"{kid} ML-DSA-65 (signs)").And.Contain("https://*.example.com/"));
         }
 
         [Test]

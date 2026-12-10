@@ -228,7 +228,24 @@ namespace WebHop.Tests.Gateway
 
             var served = ServedRoute.Of(token, "app1.example.test");
 
-            Assert.That(served, Is.EqualTo(new[] { new ServedRoute("app1.example.test", "/api/v1"), new ServedRoute("*.example.test", "/robots.txt") }));
+            Assert.That(served, Is.EqualTo(new[] { new ServedRoute("app1.example.test", "/api/v1", Named: false), new ServedRoute("*.example.test", "/robots.txt", Named: false) }));
+        }
+
+        [Test]
+        public void Only_hosts_a_url_entry_names_count_as_served()
+        {
+            var registry = new TunnelRegistry(NullLogger<TunnelRegistry>.Instance);
+            var claims = TestKeys.Claims();
+            claims["aud"] = new[] { "https://app1.example.test/drop/", "https://*.example.test/robots.txt", "/api/" };
+            var served = ServedRoute.Of(OriginToken.Parse(TestKeys.Sign(claims)), "example.test");
+
+            Assert.That(registry.Admit("app1", served, 3), Is.EqualTo(Admission.Admitted));
+
+            Assert.That(registry.ServesHost("app1.example.test"), Is.True);
+            Assert.That(registry.ServesHost("app2.example.test"), Is.False, "a pattern makes no name a yes");
+            Assert.That(registry.ServesHost("example.test"), Is.False, "a path alone names no host");
+            registry.Release("app1");
+            Assert.That(registry.ServesHost("app1.example.test"), Is.False);
         }
 
         private static ServedRoute Route(string host, string path = "") => new(host, path);
