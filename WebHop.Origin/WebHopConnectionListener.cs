@@ -63,6 +63,10 @@ namespace WebHop.Origin
         private volatile Failure lastFailure;
         private volatile string? lastError;
         private bool refusalLogged;
+        // Written by the warm-up in the background: the error before the state, so whoever reads the state first
+        // sees the error that goes with it
+        private volatile WebHopWarmUpState warmUp;
+        private volatile string? warmUpError;
 
         public EndPoint EndPoint => endpoint;
 
@@ -82,7 +86,7 @@ namespace WebHop.Origin
                         _ when connected => WebHopConnectionState.Offline,
                         _ => WebHopConnectionState.Connecting,
                     };
-                return new WebHopOriginStatus(state, count, EffectiveMax, lastError);
+                return new WebHopOriginStatus(state, count, EffectiveMax, lastError, warmUp, warmUpError);
             }
         }
 
@@ -153,6 +157,8 @@ namespace WebHop.Origin
             {
                 connected = true;
                 logger.LogInformation("Connected to WebHop gateway {Gateway} as {OriginId}", gateway, token.Subject);
+                if (options.WarmUpCertificates)
+                    _ = WarmUpCertificatesAsync(unbind.Token);
             }
 
             var max = EffectiveMax;
@@ -173,6 +179,80 @@ namespace WebHop.Origin
             if (!refusalLogged)
                 lastError = null;
             lastFailure = Failure.None;
+        }
+
+        /// <summary>How long a web server may take to get a certificate, which it does while it holds the handshake.</summary>
+        internal static readonly TimeSpan WarmUpTimeout = TimeSpan.FromMinutes(2);
+
+        /// <summary>
+        /// The gateway's status on each name a token for a hub serves exactly, other than the hub, at the gateway
+        /// path of <paramref name="tunnelUri"/>. Requested once the origin is connected, with
+        /// <see cref="WebHopServerOptions.WarmUpCertificates"/>, so that a web server with on-demand TLS, such as Caddy,
+        /// gets a name's certificate then and not at its first visitor's handshake. The gateway answers its status
+        /// itself, so the request never reaches the app. A name under a pattern gets no certificate on demand, and
+        /// without a hub the origin connected on its own name, which has one already.
+        /// </summary>
+        internal static IReadOnlyList<Uri> WarmUpUrls(OriginToken token, Uri tunnelUri)
+        {
+            if (!token.Gateway.IsHub)
+                return [];
+            var hub = AudienceEntry.HostKey(tunnelUri.Host);
+            return [.. token.Audience
+                .Where(e => e is { Scheme: "https", IsPattern: false } && e.Host != hub)
+                .Select(e => new UriBuilder("https", e.Host, e.Port, tunnelUri.AbsolutePath + "/status").Uri)
+                .Distinct()];
+        }
+
+        /// <summary>
+        /// Requests the <see cref="WarmUpUrls"/> in the background, and says how that went in <see cref="Status"/>;
+        /// a failure is logged too.
+        /// </summary>
+        private async Task WarmUpCertificatesAsync(CancellationToken ct)
+        {
+            var urls = WarmUpUrls(token, endpoint.TunnelUri);
+            if (urls.Count == 0)
+                return;
+
+            warmUpError = null;
+            warmUp = WebHopWarmUpState.Running;
+            using var client = new HttpClient { Timeout = WarmUpTimeout };
+            var failures = await Task.WhenAll(urls.Select(url => WarmUpAsync(client, url, ct)));
+            // Unbound: the origin is stopping
+            if (ct.IsCancellationRequested)
+                return;
+
+            warmUpError = failures.FirstOrDefault(f => f is not null);
+            warmUp = warmUpError is null ? WebHopWarmUpState.Ready : WebHopWarmUpState.Failed;
+        }
+
+        /// <summary>Requests <paramref name="url"/>: null when the gateway answered, else the name and why not.</summary>
+        private async Task<string?> WarmUpAsync(HttpClient client, Uri url, CancellationToken ct)
+        {
+            try
+            {
+                using var response = await client.GetAsync(url, ct);
+                if (response.IsSuccessStatusCode)
+                {
+                    logger.LogDebug("The certificate of {Host} is ready", url.Host);
+                    return null;
+                }
+
+                logger.LogWarning("{Url} answered {Status}, not the WebHop gateway's status: {Host} may lead elsewhere",
+                    url, (int)response.StatusCode, url.Host);
+                return $"{url.Host}: HTTP {(int)response.StatusCode} instead of the gateway's status";
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                var reason = ex is TaskCanceledException ? $"no answer within {WarmUpTimeout.TotalSeconds:0}s" : ex.GetBaseException().Message;
+                logger.LogWarning("Cannot reach {Url} to get the certificate of {Host} ready: {Reason}. Its first visitor may wait for it, or fail to connect",
+                    url, url.Host, reason);
+                return $"{url.Host}: {reason}";
+            }
+            catch (Exception)
+            {
+                // Unbound: the origin is stopping, and nobody reads the result
+                return null;
+            }
         }
 
         /// <summary>Logs the failure and returns the delay before the next attempt.</summary>

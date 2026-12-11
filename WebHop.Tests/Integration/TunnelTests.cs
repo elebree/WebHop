@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using WebHop.Core;
 using WebHop.Gateway;
@@ -459,6 +462,53 @@ namespace WebHop.Tests.Integration
         }
 
         [Test]
+        public async Task An_origin_connected_through_a_hub_gets_its_names_certificate_ready_when_asked_to()
+        {
+            // Stands in for Caddy, which gets a name's certificate during its first handshake: the names asked for
+            var names = new ConcurrentQueue<string?>();
+            var tlsPort = await ReservePortAsync();
+            using var certificate = SelfSignedCertificate();
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
+            builder.Logging.ClearProviders();
+            builder.WebHost.ConfigureKestrel(o => o.ListenLocalhost(tlsPort, listen => listen.UseHttps(https =>
+                https.ServerCertificateSelector = (_, name) =>
+                {
+                    names.Enqueue(name);
+                    return certificate;
+                })));
+            await using var webServer = builder.Build();
+            await webServer.StartAsync();
+
+            var set = KeySet.Create([AudienceEntry.Parse("https://localhost/")], GatewayLocation.Parse("//127.0.0.1"));
+            await using var gateway = await TestGateway.StartAsync(keys: set);
+            var claims = TestKeys.Claims(set);
+            claims["aud"] = $"https://localhost:{tlsPort}/";
+            claims["gw"] = "//127.0.0.1";
+            var token = TestKeys.Sign(claims, set);
+
+            // Off by default: it would show the name to the origin's network
+            await using (var quiet = await TunnelApp.StartAsync(gateway.Url, token))
+            {
+                await quiet.WaitForTunnelsAsync();
+                await Task.Delay(500);
+                Assert.That(names, Is.Empty);
+                Assert.That(quiet.Server.Status.WarmUp, Is.EqualTo(WebHopWarmUpState.None));
+            }
+
+            await using var app = await TunnelApp.StartAsync(gateway.Url, o =>
+            {
+                o.AuthToken = token;
+                o.WarmUpCertificates = true;
+            });
+            await app.WaitForTunnelsAsync();
+
+            await Eventually.TrueAsync(() => names.Contains("localhost"), "a TLS handshake for localhost");
+            // The stand-in's certificate is self-signed, which this machine doesn't trust
+            await Eventually.TrueAsync(() => app.Server.Status.WarmUp == WebHopWarmUpState.Failed, "the warm-up failed");
+            Assert.That(app.Server.Status.WarmUpError, Does.StartWith("localhost: ").And.Contain("certificate"));
+        }
+
+        [Test]
         public async Task The_gateway_advertises_the_tunnel_limit_of_the_token_and_the_budget()
         {
             await using var gateway = await TestGateway.StartAsync(maxWebSockets: 5); // 60% of 5 -> 3
@@ -641,6 +691,15 @@ namespace WebHop.Tests.Integration
         {
             await using var probe = await TestGateway.StartAsync();
             return probe.Port;
+        }
+
+        private static X509Certificate2 SelfSignedCertificate()
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var certificate = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+            // SChannel on Windows can't use an ephemeral key; one loaded from a PFX it can
+            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
         }
 
         // The origin that answered a request for the host and path

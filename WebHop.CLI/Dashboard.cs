@@ -71,6 +71,8 @@ namespace WebHop.CLI
                 Row("Token Expires", expiry),
             ];
 
+            if (Certificates(status) is { } certificates)
+                lines.Add(Row("Certificates", certificates));
             if (status.LastError is { } error)
                 lines.Add(Row(status.State == WebHopConnectionState.Online ? "Warning" : "Error",
                     new Segment(error, status.State == WebHopConnectionState.Online ? ConsoleColor.Yellow : ConsoleColor.Red)));
@@ -140,6 +142,15 @@ namespace WebHop.CLI
             WebHopConnectionState.Forbidden => new("forbidden - the token doesn't serve this host", ConsoleColor.Red),
             WebHopConnectionState.Conflict => new("conflict - the origin id is connected with another token", ConsoleColor.Red),
             _ => new(status.State.ToString()),
+        };
+
+        /// <summary>How far --warm-up got; null without it, or with nothing to do, which shows no row.</summary>
+        internal static Segment? Certificates(WebHopOriginStatus status) => status.WarmUp switch
+        {
+            WebHopWarmUpState.Running => new("getting ready…", ConsoleColor.Yellow),
+            WebHopWarmUpState.Ready => new("ready", ConsoleColor.Green),
+            WebHopWarmUpState.Failed => new(status.WarmUpError ?? "failed", ConsoleColor.Yellow),
+            _ => null,
         };
 
         /// <summary>

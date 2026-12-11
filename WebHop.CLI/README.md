@@ -78,6 +78,7 @@ The commands and flags follow ngrok's.
 | `--log-level=debug\|info\|warn\|error\|crit` | How much to log (default `info`) |
 | `--log-format=term\|json` | Log line format |
 | `--connections` | Tunnels to keep open, at most the token's limit (WebHop-specific) |
+| `--warm-up` | Once connected through a hub, request the gateway's status on each name the token serves, so that Caddy's on-demand TLS gets the name's certificate before the first visitor waits for it. The request never reaches your server. The live screen's `Certificates` row shows it running, then `ready` or why a name failed. It shows the names to the network this runs on, in the DNS lookup and the TLS handshake, where the tunnel shows only the hub's (WebHop-specific) |
 
 Flags can come in any order, before or after the command, as `--flag value` or `--flag=value`.
 

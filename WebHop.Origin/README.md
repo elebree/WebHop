@@ -54,6 +54,7 @@ The app refuses to start without a token. It comes from the `WEBHOP_TOKEN` envir
 | `MaxConnections` | 10 | Tunnels kept open; caps concurrent requests and WebSockets. The token (3 unless it says otherwise) and the gateway may set a lower limit, and the smallest wins |
 | `MaxReconnectDelay` | 30 s | Upper bound of the reconnect backoff |
 | `KeepAliveInterval` | 15 s | WebSocket ping interval |
+| `WarmUpCertificates` | false | Once connected through a hub, request the gateway's status on each name the token serves, so that a web server with on-demand TLS, such as Caddy, gets the name's certificate before the first visitor waits for it. The request never reaches the app. `WebHopServer.Status` says how it went: `WarmUp` is `Running`, `Ready` or `Failed`, with the name and the reason in `WarmUpError`. It shows the names to the app's network, in the DNS lookup and the TLS handshake, where the tunnel shows only the hub's |
 
 ## Notes
 

@@ -52,6 +52,7 @@ namespace WebHop.Tests.Cli
             Assert.That(options.Log, Is.EqualTo(LogTarget.None));
             Assert.That(options.LogLevel, Is.EqualTo(LogLevel.Information));
             Assert.That(options.JsonLogs, Is.False);
+            Assert.That(options.WarmUp, Is.False);
             Assert.That(options.Gateway, Is.Null);
             Assert.That(options.AuthToken, Is.Null);
         }
@@ -61,7 +62,7 @@ namespace WebHop.Tests.Cli
         {
             var options = HttpOptions.Parse([
                 "3000", "--gateway=https://gw/", "--token", "tok", "--host-header=rewrite",
-                "--connections", "4", "--log-level=warn", "--log-format=json",
+                "--connections", "4", "--warm-up", "--log-level=warn", "--log-format=json",
             ])!;
 
             Assert.That(options.Target.AbsoluteUri, Is.EqualTo("http://localhost:3000/"));
@@ -69,6 +70,7 @@ namespace WebHop.Tests.Cli
             Assert.That(options.AuthToken, Is.EqualTo("tok"));
             Assert.That(options.HostHeader, Is.EqualTo("rewrite"));
             Assert.That(options.Connections, Is.EqualTo(4));
+            Assert.That(options.WarmUp, Is.True);
             Assert.That(options.LogLevel, Is.EqualTo(LogLevel.Warning));
             Assert.That(options.JsonLogs, Is.True);
         }

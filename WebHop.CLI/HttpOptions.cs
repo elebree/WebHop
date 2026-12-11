@@ -9,7 +9,7 @@ namespace WebHop.CLI
         private static readonly HashSet<string> ValueFlags =
             ["gateway", "token", "url", "lifetime", "set", "host-header", "connections", "log", "log-level", "log-format"];
 
-        private static readonly HashSet<string> BoolFlags = ["help"];
+        private static readonly HashSet<string> BoolFlags = ["help", "warm-up"];
 
         public required Uri Target { get; init; }
         public string? Gateway { get; init; }
@@ -25,6 +25,9 @@ namespace WebHop.CLI
         public string? Set { get; init; }
         public string? HostHeader { get; init; }
         public int? Connections { get; init; }
+
+        /// <summary>--warm-up: get the certificates of the names served through a hub ready once connected.</summary>
+        public bool WarmUp { get; init; }
         public LogTarget Log { get; init; }
         public string? LogFile { get; init; }
         public LogLevel LogLevel { get; init; } = LogLevel.Information;
@@ -65,6 +68,7 @@ namespace WebHop.CLI
                 Connections = parsed.Get("connections") is { } c
                     ? int.TryParse(c, out var n) && n > 0 ? n : throw new CliException("--connections needs a positive number.")
                     : null,
+                WarmUp = parsed.Flag("warm-up"),
                 Log = log switch
                 {
                     null or "false" => LogTarget.None,

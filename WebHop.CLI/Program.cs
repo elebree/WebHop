@@ -111,6 +111,9 @@ internal static class Help
                                      target's host, or any value (default: the public host)
               --connections int      tunnels to keep open; caps concurrent requests (default 10,
                                      at most the token's limit)
+              --warm-up              once connected through a hub, get each name's certificate
+                                     ready (Caddy's on-demand TLS), so the first visitor doesn't
+                                     wait; shows the names to this network in DNS and TLS
               --log string           where to write logs: stdout, stderr, false or a file path.
                                      stdout/stderr replace the live screen (default false)
               --log-level string     debug, info, warn, error or crit (default info)

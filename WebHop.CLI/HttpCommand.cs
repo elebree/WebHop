@@ -53,6 +53,7 @@ namespace WebHop.CLI
                 o.AuthToken = authToken;
                 if (options.Connections is { } connections)
                     o.MaxConnections = connections;
+                o.WarmUpCertificates = options.WarmUp;
             });
             // Only the flags above name the gateway: ASPNETCORE_URLS or ASPNETCORE_HTTP_PORTS meant for the app
             // being exposed must not

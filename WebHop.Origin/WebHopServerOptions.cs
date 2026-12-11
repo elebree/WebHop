@@ -26,5 +26,13 @@ namespace WebHop.Origin
 
         /// <summary>WebSocket ping interval of tunnel streams.</summary>
         public TimeSpan KeepAliveInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+        /// <summary>
+        /// Once connected through a hub, request the gateway's status on each name the token serves, so that a web
+        /// server with on-demand TLS, such as Caddy, gets the name's certificate before the first visitor waits for
+        /// it. Off by default: the tunnel shows the origin's network only the hub's name, and this shows each app's
+        /// name too, in the DNS lookup and the TLS handshake.
+        /// </summary>
+        public bool WarmUpCertificates { get; set; }
     }
 }
