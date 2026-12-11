@@ -60,7 +60,9 @@ namespace WebHop.Core.Commands
             if (hosts.Count == 0)
                 throw new CliException($"Name a host the set is for, such as webhop.example.com or *.example.com, not paths alone.");
 
-            var gateway = GatewayArgument(parsed.Get("gateway"), allow);
+            // A random gateway path unless --gateway names one, so that scanners probing /webhop find nothing
+            var randomPath = "/" + KeySet.RandomId();
+            var gateway = GatewayArgument(parsed.Get("gateway") ?? randomPath, randomPath, allow);
             var algorithm = Algorithm(parsed);
             KeySet set;
             try
@@ -405,14 +407,12 @@ namespace WebHop.Core.Commands
         }
 
         /// <summary>
-        /// --gateway in its shortest form, or null without it. A URL's scheme must be that of the set's hosts, as
-        /// origins take theirs from aud.
+        /// --gateway, with <paramref name="defaultPath"/> when it names no path. A URL's scheme must be that of the set's
+        /// hosts, as origins take theirs from aud.
         /// </summary>
-        private static GatewayLocation? GatewayArgument(string? value, IReadOnlyList<AudienceEntry> allow)
+        private static GatewayLocation GatewayArgument(string value, string defaultPath, IReadOnlyList<AudienceEntry> allow)
         {
-            if (value is null)
-                return null;
-            if (!GatewayLocation.TryParseArgument(value, out var location, out var scheme, out var problem))
+            if (!GatewayLocation.TryParseArgument(value, defaultPath, out var location, out var scheme, out var problem))
                 throw new CliException($"--gateway: {problem}.");
             if (scheme is not null && allow.FirstOrDefault(a => !a.IsPath && a.Scheme != scheme) is { } other)
                 throw new CliException($"--gateway is an {scheme}:// URL, but the set serves {other}: origins take the scheme from what they serve, so leave it out or match it.");
@@ -496,8 +496,8 @@ namespace WebHop.Core.Commands
               --gateway string        where origins open tunnels: a path (/t-7f3k9q), a hub
                                       (example.com, for Caddy's on-demand TLS), both
                                       (example.com/t-7f3k9q), or '//*' for a hub at the parent
-                                      of each wildcard host, one per domain
-                                      (default {Constants.DefaultGatewayPath} on each origin's own name)
+                                      of each wildcard host, one per domain; without a path, a
+                                      random one (default: a random path on each origin's own name)
               --lifetime duration     how long tokens are valid by default (default 30d)
               --max-lifetime duration the longest a token may be valid (default 90d)
               --set string            the set's id or file, instead of finding it by host; with

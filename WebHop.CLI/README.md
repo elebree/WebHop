@@ -127,7 +127,7 @@ The values meant for other programs, `whk_…` and `wh_…`, go to standard outp
 | `--max-lifetime` | With `issuer init`: the longest a token may be valid (default 90 days) |
 | `--tunnels` | The most tunnels the server may keep open at once (default 3) |
 | `--relative` | Serve the path on whatever host the server connects to, instead of the host named |
-| `--gateway` | With `issuer init`: where servers open their tunnels. A path such as `/t-7f3k9q` keeps scanners from finding the gateway by `/webhop`; a host such as `example.com` makes it the hub where the servers of `*.example.com` connect, for Caddy's on-demand TLS; `example.com/t-7f3k9q` does both; `'//*'` makes the parent of each wildcard host a hub, one per domain of the set. Default: `/webhop` on each server's own name |
+| `--gateway` | With `issuer init`: where servers open their tunnels. A path such as `/t-7f3k9q`; a host such as `example.com`, which makes it the hub where the servers of `*.example.com` connect, for Caddy's on-demand TLS; both, as `example.com/t-7f3k9q`; or `'//*'`, which makes the parent of each wildcard host a hub, one per domain of the set. Without a path, `issuer init` picks a random one, such as `/h3x9k2p7m4qz`, so scanners probing `/webhop` don't find the gateway. Default: a random path on each server's own name |
 | `--alg` | With `issuer init` and `issuer rotate`: the new key's algorithm, `ML-DSA-65` (default) or `ES256` |
 | `--set` | The set's id or file, instead of finding it by host; with `issuer init`, the file to write |
 

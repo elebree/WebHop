@@ -83,11 +83,11 @@ namespace WebHop.Tests.Core
             Issuer("init", "*.example.com", "--gateway", "//*");
 
             var set = KeySet.Load(SetPath);
-            Assert.That(set.Gateway.Value, Is.EqualTo("//*"));
-            Assert.That(error.ToString(), Does.Contain("https://app1.example.com").And.Contain("wss://example.com/webhop").And.Contain("/webhop/ask"));
+            Assert.That(set.Gateway.Value, Does.Match("^//\\*/[a-z0-9]{12}$"));
+            Assert.That(error.ToString(), Does.Contain("https://app1.example.com").And.Contain($"wss://example.com{set.Gateway.Path}").And.Contain($"{set.Gateway.Path}/ask"));
 
             Token("issue", "app1.example.com");
-            Assert.That(OriginToken.Parse(output.ToString().Trim()).Gateway.Value, Is.EqualTo("//*"));
+            Assert.That(OriginToken.Parse(output.ToString().Trim()).Gateway, Is.EqualTo(set.Gateway));
         }
 
         [Test]
@@ -96,9 +96,10 @@ namespace WebHop.Tests.Core
             Issuer("init", "*.example.com", "--gateway", "example.com");
 
             var set = KeySet.Load(SetPath);
-            Assert.That(set.Gateway.Value, Is.EqualTo("//example.com"));
+            Assert.That(set.Gateway.Value, Does.Match("^//example\\.com/[a-z0-9]{12}$"));
             Assert.That(set.HubHosts, Is.EqualTo(new[] { "example.com" }));
-            Assert.That(error.ToString(), Does.Contain("https://app1.example.com opens its tunnels at wss://example.com/webhop, the hub").And.Contain("/webhop/ask"));
+            Assert.That(error.ToString(), Does.Contain($"https://app1.example.com opens its tunnels at wss://example.com{set.Gateway.Path}, the hub")
+                .And.Contain($"{set.Gateway.Path}/ask"));
         }
 
         [Test]
@@ -115,7 +116,8 @@ namespace WebHop.Tests.Core
         {
             Issuer("init", "webhop.example.net", "*.example.com", "--gateway", "https://hub.example.com");
 
-            Assert.That(error.ToString(), Does.Contain("https://app1.example.com opens its tunnels at wss://hub.example.com/webhop, the hub")
+            var path = KeySet.Load(SetPath).Gateway.Path;
+            Assert.That(error.ToString(), Does.Contain($"https://app1.example.com opens its tunnels at wss://hub.example.com{path}, the hub")
                 .And.Not.Contain("instead"));
         }
 
@@ -124,7 +126,24 @@ namespace WebHop.Tests.Core
         {
             Issuer("init", "*.example.com");
 
-            Assert.That(error.ToString(), Does.Contain("wss://app1.example.com/webhop").And.Contain("--gateway example.com instead"));
+            var path = KeySet.Load(SetPath).Gateway.Path;
+            Assert.That(error.ToString(), Does.Contain($"wss://app1.example.com{path}").And.Contain("--gateway example.com instead"));
+        }
+
+        [Test]
+        public void Init_picks_a_random_gateway_path_unless_one_is_given()
+        {
+            Issuer("init", "app1.example.com");
+            Issuer("init", "app2.example.com");
+            Issuer("init", "app3.example.com", "--gateway", "/webhop");
+
+            var gateways = SetFiles.Select(f => KeySet.Load(f)).ToDictionary(s => s.Allow[0].Host!, s => s.Gateway);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(gateways["app1.example.com"].Value, Does.Match("^/[a-z0-9]{12}$"));
+                Assert.That(gateways["app2.example.com"].Value, Does.Match("^/[a-z0-9]{12}$").And.Not.EqualTo(gateways["app1.example.com"].Value));
+                Assert.That(gateways["app3.example.com"], Is.EqualTo(GatewayLocation.Default));
+            }
         }
 
         [Test]

@@ -81,7 +81,7 @@ Prebuilt images for linux/amd64 and linux/arm64 are published as `elebree/webhop
 docker run -d -p 8080:8080 -e WEBHOP_KEYSET=<whk_…> --restart unless-stopped elebree/webhop
 ```
 
-The container serves plain http, so on a public host put a TLS-terminating proxy in front of it; the proxy must pass WebSocket upgrades on the tunnel endpoint (`/webhop`, unless the key set names another).
+The container serves plain http, so on a public host put a TLS-terminating proxy in front of it; the proxy must pass WebSocket upgrades on the tunnel endpoint, the gateway path that `webhop issuer list` shows in the set's `gw`.
 
 From a clone, the compose file in the repository root builds the image and runs it the same way:
 

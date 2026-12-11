@@ -126,13 +126,13 @@ namespace WebHop.Core
 
         /// <summary>
         /// Reads <c>issuer init --gateway</c>, which takes any form <see cref="TryParse"/> does, and a named hub also
-        /// without the <c>//</c> (<c>example.com</c>, <c>example.com/t-7f3k9q</c>) or as a URL, and keeps the shortest:
-        /// without the URL's scheme and its default port, a trailing <c>/</c> or the default path. A hub's name needs a
-        /// dot there, so that a path missing its <c>/</c>, such as <c>t-7f3k9q</c>, names no host.
-        /// <paramref name="scheme"/> is the URL's scheme, which must be the one of the set's hosts, as origins take
-        /// theirs from <c>aud</c>; null when there was none.
+        /// without the <c>//</c> (<c>example.com</c>, <c>example.com/t-7f3k9q</c>) or as a URL, without the URL's scheme
+        /// and its default port and a trailing <c>/</c>. A value that names no path gets <paramref name="defaultPath"/>,
+        /// as <c>/webhop</c> is the first path scanners probe. A hub's name needs a dot, so that a path missing its
+        /// <c>/</c>, such as <c>t-7f3k9q</c>, names no host. <paramref name="scheme"/> is the URL's scheme, which must be
+        /// the one of the set's hosts, as origins take theirs from <c>aud</c>; null when there was none.
         /// </summary>
-        public static bool TryParseArgument(string value, [NotNullWhen(true)] out GatewayLocation? location, out string? scheme,
+        public static bool TryParseArgument(string value, string defaultPath, [NotNullWhen(true)] out GatewayLocation? location, out string? scheme,
             [NotNullWhen(false)] out string? error)
         {
             location = null;
@@ -165,20 +165,9 @@ namespace WebHop.Core
             }
 
             var pathStart = text.StartsWith("//", StringComparison.Ordinal) ? text.IndexOf('/', 2) : 0;
-            if (pathStart >= 0)
-            {
-                var path = text[pathStart..].TrimEnd('/');
-                if (path == Constants.DefaultGatewayPath)
-                    path = "";
-                text = text[..pathStart] + path;
-            }
+            var path = pathStart >= 0 ? text[pathStart..].TrimEnd('/') : "";
+            text = (pathStart >= 0 ? text[..pathStart] : text) + (path.Length > 0 ? path : defaultPath);
 
-            if (text.Length == 0)
-            {
-                location = Default;
-                error = null;
-                return true;
-            }
             if (TryParse(text, out location, out error))
                 return true;
 

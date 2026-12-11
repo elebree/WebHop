@@ -91,19 +91,21 @@ namespace WebHop.Tests.Core
 
         [TestCase("https://hub.example.com:443/webhop/", "//hub.example.com", "https")]
         [TestCase("https://Hub.Example.com/t-7f3k9q", "//hub.example.com/t-7f3k9q", "https")]
-        [TestCase("http://hub.localhost:5000", "//hub.localhost:5000", "http")]
-        [TestCase("http://hub.example.test:80/", "//hub.example.test", "http")]
-        [TestCase("example.com", "//example.com", null)]
+        [TestCase("http://hub.localhost:5000", "//hub.localhost:5000/d-1fault", "http")]
+        [TestCase("http://hub.example.test:80/", "//hub.example.test/d-1fault", "http")]
+        [TestCase("example.com", "//example.com/d-1fault", null)]
         [TestCase("Hub.Example.com:8443/t-7f3k9q/", "//hub.example.com:8443/t-7f3k9q", null)]
         [TestCase("hub.example.com/webhop", "//hub.example.com", null)]
-        [TestCase("//*/", "//*", null)]
-        [TestCase("//hub.example.com/", "//hub.example.com", null)]
+        [TestCase("//*", "//*/d-1fault", null)]
+        [TestCase("//*/", "//*/d-1fault", null)]
+        [TestCase("//*/webhop", "//*", null)]
+        [TestCase("//hub.example.com/", "//hub.example.com/d-1fault", null)]
         [TestCase("/t-7f3k9q/", "/t-7f3k9q", null)]
         [TestCase("/webhop", null, null)]
-        [TestCase("/", null, null)]
-        public void The_issuer_keeps_the_shortest_form_of_its_argument(string argument, string? value, string? scheme)
+        [TestCase("/", "/d-1fault", null)]
+        public void The_issuer_keeps_the_shortest_form_of_its_argument_and_the_default_path_when_it_names_none(string argument, string? value, string? scheme)
         {
-            Assert.That(GatewayLocation.TryParseArgument(argument, out var location, out var urlScheme, out var error), Is.True, error);
+            Assert.That(GatewayLocation.TryParseArgument(argument, DefaultPath, out var location, out var urlScheme, out var error), Is.True, error);
 
             Assert.That(location!.Value, Is.EqualTo(value));
             Assert.That(urlScheme, Is.EqualTo(scheme));
@@ -116,13 +118,16 @@ namespace WebHop.Tests.Core
         [TestCase("t-7f3k9q/x.y")]
         public void An_argument_that_is_no_gateway_is_refused(string argument)
         {
-            Assert.That(GatewayLocation.TryParseArgument(argument, out _, out _, out _), Is.False);
+            Assert.That(GatewayLocation.TryParseArgument(argument, DefaultPath, out _, out _, out _), Is.False);
         }
+
+        /// <summary>The path issuer init gives an argument that names none, a random one there.</summary>
+        private const string DefaultPath = "/d-1fault";
 
         [Test]
         public void A_path_git_bash_turned_into_a_windows_path_says_so()
         {
-            Assert.That(GatewayLocation.TryParseArgument("C:/Program Files/Git/t-7f3k9q", out _, out _, out var error), Is.False);
+            Assert.That(GatewayLocation.TryParseArgument("C:/Program Files/Git/t-7f3k9q", DefaultPath, out _, out _, out var error), Is.False);
             Assert.That(error, Does.Contain("MSYS_NO_PATHCONV"));
         }
     }

@@ -85,16 +85,16 @@ A token with paths alone doesn't say which gateway it's for, so the app needs th
 
 | Path | Purpose |
 |---|---|
-| `/webhop` | Where apps open their tunnels (WebSocket) |
-| `/webhop/status` | Health check |
-| `/webhop/ask?domain=<name>` | Only with a hub: Caddy's on-demand TLS `ask` |
+| `<path>` | Where apps open their tunnels (WebSocket) |
+| `<path>/status` | Health check |
+| `<path>/ask?domain=<name>` | Only with a hub: Caddy's on-demand TLS `ask` |
 | anything else | Forwarded to the connected app that serves it |
 
-The paths come from the key set's `gw`, which is in every token too, so apps follow it. `webhop issuer init --gateway /t-7f3k9q` moves them elsewhere, so scanners probing `/webhop` don't find the gateway.
+`<path>` is the gateway path in the key set's `gw`, which is in every token too, so apps follow it. `webhop issuer init` picks a random one, such as `/h3x9k2p7m4qz`, so scanners probing `/webhop` don't find the gateway; `webhop issuer list` shows it, and `--gateway /t-7f3k9q` names one instead. A set whose `gw` has no path uses `/webhop`.
 
 ### A hub for Caddy
 
-With `webhop issuer init *.example.com --gateway example.com`, apps of `*.example.com` open their tunnels on `example.com`, the hub, and serve their own names. Caddy's on-demand TLS then gets a certificate for each name the first time someone connects to it, with no DNS API key: before that it asks `http://gateway:8080/webhop/ask?domain=<name>`. The gateway answers 200 for the names the key set fixes, which are the exact hosts in `allow` and the hub, and for a name while a connected app serves exactly that name through a URL in its token. It answers 404 otherwise. Wildcards and patterns don't count, so no random name gets a certificate. The endpoint answers only callers on loopback or a private network; a visitor who reaches it through Caddy gets 403. The hub may be any name, such as `--gateway hub.example.com`; `--gateway '//*'` puts one at the parent of each wildcard host, for a set of several domains. A token may serve the hub's own name only when `allow` lists it as a host, as `webhop issuer init *.example.com example.com --gateway example.com` does; the gateway's path stays the gateway's. Without a hub there's no `/ask`.
+With `webhop issuer init *.example.com --gateway example.com`, apps of `*.example.com` open their tunnels on `example.com`, the hub, and serve their own names. Caddy's on-demand TLS then gets a certificate for each name the first time someone connects to it, with no DNS API key: before that it asks `http://gateway:8080<path>/ask?domain=<name>`. The gateway answers 200 for the names the key set fixes, which are the exact hosts in `allow` and the hub, and for a name while a connected app serves exactly that name through a URL in its token. It answers 404 otherwise. Wildcards and patterns don't count, so no random name gets a certificate. The endpoint answers only callers on loopback or a private network; a visitor who reaches it through Caddy gets 403. The hub may be any name, such as `--gateway hub.example.com`; `--gateway '//*'` puts one at the parent of each wildcard host, for a set of several domains. A token may serve the hub's own name only when `allow` lists it as a host, as `webhop issuer init *.example.com example.com --gateway example.com` does; the gateway's path stays the gateway's. Without a hub there's no `/ask`.
 
 Forwarded requests carry `X-Forwarded-For` (the client's address and port, or the address alone when a proxy in front named the client), `X-Forwarded-Proto` and `X-Forwarded-Host`, plus `X-Webhop-Origin-Id` and `X-Webhop-Request-Id`. Responses carry these two only from a Debug build, so that a released gateway's responses give away neither WebHop nor its origins' ids. Neither the gateway nor an origin's WebHop.Origin sends `Server: Kestrel`; a `Server` header an app sets itself still goes out. A request without a response within 120 s gets a 504.
 
@@ -105,7 +105,7 @@ Forwarded requests carry `X-Forwarded-For` (the client's address and port, or th
 - The gateway accepts tunnels only on the hosts its key set's `allow` lists, so names it's reachable by but doesn't mean to serve (its IP address, `*.azurewebsites.net`) stay unused.
 - Behind a TLS-terminating reverse proxy (nginx, Traefik, Caddy), have it send `X-Forwarded-For` and `X-Forwarded-Proto` (nginx: `proxy_set_header X-Forwarded-For $remote_addr;` and `proxy_set_header X-Forwarded-Proto $scheme;`), so apps see the client's real IP and scheme. The standalone gateway believes these from a proxy on loopback or a private network, such as one on the same host or the same Docker network, and never from a public address, so a visitor can't name another client. For a proxy that connects from a public address (a CDN), set `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, which believes every client, and let nothing but the proxy reach the gateway. Embedded with `UseWebHopGateway`, your app's own forwarded headers setup applies instead.
 - The proxy must keep the request's `Host` (nginx: `proxy_set_header Host $host;`), since apps are picked by it.
-- The proxy must also pass WebSocket upgrades on the tunnel endpoint (`/webhop`); nginx needs `proxy_http_version 1.1` and the `Upgrade`/`Connection` headers for this.
+- The proxy must also pass WebSocket upgrades on the tunnel endpoint (`<path>`); nginx needs `proxy_http_version 1.1` and the `Upgrade`/`Connection` headers for this.
 
 ## Azure App Service
 
