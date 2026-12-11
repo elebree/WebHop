@@ -71,7 +71,7 @@ The commands and flags follow ngrok's.
 | `--token` | The token. Default: `WEBHOP_TOKEN` |
 | `--url` | Instead of `--token`: issue a token for this host or URL from the key set on this machine that covers it (WebHop-specific) |
 | `--lifetime` | With `--url`: how long its token is valid, such as `2h`. Default: a day, or the set's lifetime if shorter |
-| `--set` | With `--url`: the key set's file, instead of finding it by host |
+| `--set` | With `--url`: the key set's id or file, instead of finding it by host |
 | `--gateway` | The gateway's scheme, host and port, instead of the token's; a token that serves paths alone needs it. Default: `WEBHOP_GATEWAY` |
 | `--host-header` | Host header sent to the local server. `rewrite` sends the target's own, such as `localhost:5000`, for dev servers that reject other hosts (Vite, webpack dev server); any other value is sent as is. Default: the public host |
 | `--log=stdout\|stderr\|<file>` | `stdout`/`stderr` print log lines instead of the live screen (also used when output is redirected); a file path keeps the screen and writes the log to the file |
@@ -99,6 +99,8 @@ webhop token list *.example.com
 webhop token revoke <token>
 # A new signing key; the old one still verifies until its tokens have expired
 webhop issuer rotate *.example.com
+# One set for two domains; either finds it later
+webhop issuer init *.example.com *.example.org
 # A set with an ES256 key instead, for smaller tokens
 webhop issuer init gateway.example.com --alg ES256
 ```
@@ -107,16 +109,16 @@ The values meant for other programs, `whk_…` and `wh_…`, go to standard outp
 
 | Command | What it does |
 |---|---|
-| `issuer init <host>` | A new key set for a gateway, with an ML-DSA-65 key; prints the public set, `whk_…` |
+| `issuer init <host[/path]\|url\|path>...` | A new key set for a gateway, allowing those hosts and paths, with an ML-DSA-65 key; prints the public set, `whk_…` |
 | `issuer list` | The key sets on this machine, with their keys and how many of their tokens haven't expired |
-| `issuer public <host\|file>` | Prints the public set again |
-| `issuer rotate <host\|file>` | Adds a signing key, ML-DSA-65 unless `--alg` says otherwise; the old one only verifies, and is dropped once its tokens have expired |
-| `issuer rotate <host\|file> --drop-old` | The same, but drops the old keys at once: no token issued until then works once the gateway runs the new set |
+| `issuer public <host\|id\|file>` | Prints the public set again |
+| `issuer rotate <host\|id\|file>` | Adds a signing key, ML-DSA-65 unless `--alg` says otherwise; the old one only verifies, and is dropped once its tokens have expired |
+| `issuer rotate <host\|id\|file> --drop-old` | The same, but drops the old keys at once: no token issued until then works once the gateway runs the new set |
 | `token issue <host[/path]\|url>...` | A token serving those; several make one token serving all of them |
-| `token list <host\|file>` | The tokens issued from a set, from its log |
+| `token list <host\|id\|file>` | The tokens issued from a set, from its log |
 | `token revoke <token>` | Revokes a token by its serial |
-| `token revoke <host\|file> --origin <id>` | Revokes an origin's tokens, found in the log, when the token itself is lost |
-| `token revoke <host\|file> --all` | Revokes every token issued from the set until now |
+| `token revoke <host\|id\|file> --origin <id>` | Revokes an origin's tokens, found in the log, when the token itself is lost |
+| `token revoke <host\|id\|file> --all` | Revokes every token issued from the set until now |
 
 | Flag | Meaning |
 |---|---|
@@ -125,10 +127,9 @@ The values meant for other programs, `whk_…` and `wh_…`, go to standard outp
 | `--max-lifetime` | With `issuer init`: the longest a token may be valid (default 90 days) |
 | `--tunnels` | The most tunnels the server may keep open at once (default 3) |
 | `--relative` | Serve the path on whatever host the server connects to, instead of the host named |
-| `--allow` | With `issuer init`: more hosts or paths tokens may claim |
-| `--gateway` | With `issuer init`: where servers open their tunnels. A path such as `/t-7f3k9q` keeps scanners from finding the gateway by `/webhop`; `'//*'` makes the parent of each wildcard host a hub, for Caddy's on-demand TLS; `https://hub.example.com` names a hub. Default: `/webhop` on each server's own name |
+| `--gateway` | With `issuer init`: where servers open their tunnels. A path such as `/t-7f3k9q` keeps scanners from finding the gateway by `/webhop`; a host such as `example.com` makes it the hub where the servers of `*.example.com` connect, for Caddy's on-demand TLS; `example.com/t-7f3k9q` does both; `'//*'` makes the parent of each wildcard host a hub, one per domain of the set. Default: `/webhop` on each server's own name |
 | `--alg` | With `issuer init` and `issuer rotate`: the new key's algorithm, `ML-DSA-65` (default) or `ES256` |
-| `--set` | The set's file, instead of finding it by host |
+| `--set` | The set's id or file, instead of finding it by host; with `issuer init`, the file to write |
 
 Hosts are written as `app1.example.com`, with a path (`app1.example.com/api/v1`) or as a URL (`https://app1.example.com`); without a scheme it's `https://`, and `http://` is for a gateway without TLS. zsh refuses an unquoted `*`, so `_.example.com` works too.
 
@@ -136,7 +137,7 @@ Keys are ML-DSA-65, which is post-quantum, unless `--alg ES256` asks for ES256. 
 
 Revoking writes the serial into the set's `deny` list, so it takes effect once the gateway runs with the new public set, which restarts it; servers reconnect within seconds.
 
-Each set is a file named after the host its tokens are for, in `%APPDATA%\webhop\keys` on Windows and `~/.config/webhop/keys` elsewhere: `_.example.com.json` is the set for `*.example.com`. A host picks its own set, else the wildcard one label up, as a TLS wildcard covers one label. Beside each set, a log (`_.example.com.log`) lists the serial, origin, audience and times of every token issued from it, never the token itself.
+Each set is a file named after its random id, such as `h3x9k2p7m4qz.json`, in `%APPDATA%\webhop\keys` on Windows and `~/.config/webhop/keys` elsewhere; `issuer list` shows what each allows. A host picks the set that allows it, else the one whose wildcard covers it, as a TLS wildcard covers one label: `app1.example.com` picks the set of `*.example.com`. `issuer init` refuses a host another set allows already, so each host picks one set. Beside each set, a log (`h3x9k2p7m4qz.log`) lists the serial, origin, audience and times of every token issued from it, never the token itself.
 
 The set is the one secret: whoever has it can issue any token the gateway's `allow` permits. On Unix the directory and files are readable by you only; on Windows they inherit your profile's access rules. Keep it out of repositories. A CI job gets the set as a secret file and passes its path with `--set`.
 

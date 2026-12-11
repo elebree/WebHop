@@ -106,7 +106,7 @@ namespace WebHop.Tests.Cli
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(OriginToken.Parse(token).Audience.Single().Value, Is.EqualTo("https://app1.example.com/"));
-                    Assert.That(issuedFrom, Is.EqualTo(Path.Combine(directory, "_.example.com.json")));
+                    Assert.That(issuedFrom, Is.EqualTo(Directory.GetFiles(directory, "*.json").Single()));
                 }
             }
             finally

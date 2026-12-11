@@ -104,7 +104,7 @@ internal static class Help
                                      key set on this machine that covers it (see `webhop help issuer`)
               --lifetime duration    with --url: how long its token is valid, such as 2h; the tunnel
                                      stops then (default {Durations.Format(IssuerCommands.UrlTokenLifetime)}, or the set's lifetime if shorter)
-              --set string           with --url: the key set's file, instead of finding it by host
+              --set string           with --url: the key set's id or file, instead of finding it by host
               --gateway string       the gateway's scheme, host and port, instead of the token's
                                      (default: {HttpCommand.GatewayEnvironmentVariable})
               --host-header string   Host header sent to the local server: `rewrite` for the

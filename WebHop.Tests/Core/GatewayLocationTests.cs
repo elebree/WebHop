@@ -93,6 +93,9 @@ namespace WebHop.Tests.Core
         [TestCase("https://Hub.Example.com/t-7f3k9q", "//hub.example.com/t-7f3k9q", "https")]
         [TestCase("http://hub.localhost:5000", "//hub.localhost:5000", "http")]
         [TestCase("http://hub.example.test:80/", "//hub.example.test", "http")]
+        [TestCase("example.com", "//example.com", null)]
+        [TestCase("Hub.Example.com:8443/t-7f3k9q/", "//hub.example.com:8443/t-7f3k9q", null)]
+        [TestCase("hub.example.com/webhop", "//hub.example.com", null)]
         [TestCase("//*/", "//*", null)]
         [TestCase("//hub.example.com/", "//hub.example.com", null)]
         [TestCase("/t-7f3k9q/", "/t-7f3k9q", null)]
@@ -108,7 +111,9 @@ namespace WebHop.Tests.Core
 
         [TestCase("ftp://hub.example.com")]
         [TestCase("https://hub.example.com/x?y=1")]
-        [TestCase("hub.example.com")]
+        [TestCase("hub.example.com/x?y=1")]
+        [TestCase("t-7f3k9q")]
+        [TestCase("t-7f3k9q/x.y")]
         public void An_argument_that_is_no_gateway_is_refused(string argument)
         {
             Assert.That(GatewayLocation.TryParseArgument(argument, out _, out _, out _), Is.False);

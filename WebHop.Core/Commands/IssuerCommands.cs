@@ -441,7 +441,9 @@ namespace WebHop.Core.Commands
             var origin = site.GetLeftPart(UriPartial.Authority);
             if (gateway.IsHub)
                 return $"An origin of {origin} opens its tunnels at {where}, the hub. That suits Caddy with on-demand TLS, whose ask URL is http://<gateway>{set.Gateway.Path}/ask.";
-            var hint = !set.Gateway.IsHub && set.Allow.Any(a => a.IsPattern) ? " For Caddy with on-demand TLS, create the set with --gateway '//*' instead." : "";
+            var hint = !set.Gateway.IsHub && set.Allow.FirstOrDefault(a => a.IsPattern) is { } wildcard
+                ? $" For Caddy with on-demand TLS, create the set with --gateway {wildcard.Host![2..]} instead."
+                : "";
             return $"An origin of {origin} opens its tunnels at {where}, on its own name.{hint}";
         }
 
@@ -483,7 +485,7 @@ namespace WebHop.Core.Commands
             EXAMPLES:
               {tool} issuer init webhop.example.com
               {tool} issuer init *.example.com *.example.org
-              {tool} issuer init *.example.com --gateway '//*'
+              {tool} issuer init *.example.com --gateway example.com
               {tool} issuer init webhop.example.com --gateway /t-7f3k9q
               {tool} issuer init example.com/api/v1 /frontend/
               {tool} issuer rotate *.example.com --alg ES256
@@ -491,9 +493,10 @@ namespace WebHop.Core.Commands
             FLAGS:
               --alg string            the new key's algorithm: {string.Join(" or ", IssuerKey.Algorithms)} (default {IssuerKey.DefaultAlgorithm})
               --drop-old              with rotate: drop the old keys at once instead of letting them verify
-              --gateway string        where origins open tunnels: a path (/t-7f3k9q), a hub at the
-                                      parent of each wildcard host ('//*', for Caddy's on-demand
-                                      TLS), or a hub's URL (https://hub.example.com/t-7f3k9q)
+              --gateway string        where origins open tunnels: a path (/t-7f3k9q), a hub
+                                      (example.com, for Caddy's on-demand TLS), both
+                                      (example.com/t-7f3k9q), or '//*' for a hub at the parent
+                                      of each wildcard host, one per domain
                                       (default {Constants.DefaultGatewayPath} on each origin's own name)
               --lifetime duration     how long tokens are valid by default (default 30d)
               --max-lifetime duration the longest a token may be valid (default 90d)

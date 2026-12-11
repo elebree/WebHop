@@ -129,7 +129,7 @@ namespace WebHop.CLI
         {
             if (options.Url is { } url)
             {
-                var (issued, setPath) = issuer.IssueForUrl(url, options.Lifetime, options.SetPath);
+                var (issued, setPath) = issuer.IssueForUrl(url, options.Lifetime, options.Set);
                 return (issued.Value, setPath);
             }
 

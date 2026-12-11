@@ -4,11 +4,11 @@ using System.Text.Json;
 namespace WebHop.Core
 {
     /// <summary>
-    /// The private key sets on this machine, one file per host their tokens are for, in a directory restricted
-    /// to the user: <c>%APPDATA%\webhop\keys</c> on Windows, <c>~/.config/webhop/keys</c> elsewhere. A wildcard
-    /// host is written with <c>_</c> for <c>*</c>, which Windows allows in no file name:
-    /// <c>_.example.com.json</c> is the set for <c>*.example.com</c>. Beside each set, a log
-    /// (<c>_.example.com.log</c>) lists the tokens issued from it, never the tokens themselves.
+    /// The private key sets on this machine, in a directory restricted to the user: <c>%APPDATA%\webhop\keys</c>
+    /// on Windows, <c>~/.config/webhop/keys</c> elsewhere. Each set's file is named after its random issuer id,
+    /// <c>h3x9k2p7m4qz.json</c>, so the name never has to agree with what the set allows: a host finds the set whose
+    /// <c>allow</c> lists it (<see cref="Find"/>). Beside each set, a log (<c>h3x9k2p7m4qz.log</c>) lists the tokens
+    /// issued from it, never the tokens themselves.
     /// </summary>
     public sealed class KeySetStore(string directory)
     {
@@ -17,17 +17,8 @@ namespace WebHop.Core
 
         public string Directory { get; } = directory;
 
-        /// <summary>The file name of the set for a host or pattern (a <see cref="AudienceEntry.HostKey"/>).</summary>
-        public static string FileName(string host)
-        {
-            var name = new StringBuilder(host.Length + 5);
-            foreach (var c in host)
-                name.Append(c is '*' or ':' or '[' or ']' || Path.GetInvalidFileNameChars().Contains(c) ? '_' : c);
-            return name.Append(".json").ToString();
-        }
-
-        /// <summary>The file of the set for <paramref name="host"/>, whether it exists or not.</summary>
-        public string PathFor(string host) => Path.Combine(Directory, FileName(host));
+        /// <summary>The file of the set with the issuer id <paramref name="id"/>, whether it exists or not.</summary>
+        public string PathFor(string id) => Path.Combine(Directory, id + ".json");
 
         /// <summary>The set files in the directory.</summary>
         public IReadOnlyList<string> List() =>
@@ -35,28 +26,44 @@ namespace WebHop.Core
                 ? [.. System.IO.Directory.GetFiles(Directory, "*.json").Order(StringComparer.OrdinalIgnoreCase)]
                 : [];
 
-        /// <summary>
-        /// The set an argument picks: a set file's path, or a host (with a path or scheme, as commands take them).
-        /// A host picks its own set if there is one, else the wildcard one label up, as a TLS wildcard covers one
-        /// label; a wildcard picks its own. Null when there's none.
-        /// </summary>
-        public string? Find(string argument)
+        /// <summary>The sets in the directory that can be read, with their files; the others are left out.</summary>
+        public IEnumerable<(string Path, KeySet Set)> Sets()
         {
-            if (IsFilePath(argument))
-                return File.Exists(argument) ? Path.GetFullPath(argument) : null;
+            foreach (var path in List())
+            {
+                KeySet set;
+                try
+                {
+                    set = KeySet.Load(path);
+                }
+                catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+                yield return (path, set);
+            }
+        }
 
-            var entry = ParseArgument(argument);
+        /// <summary>The file of the set whose id is <paramref name="id"/>, or null when the directory has none.</summary>
+        public string? ById(string id) =>
+            OriginToken.IsValidOriginId(id) && PathFor(id) is var path && File.Exists(path) ? path : null;
+
+        /// <summary>
+        /// The files of the sets the host of <paramref name="entry"/> picks: those whose <c>allow</c> lists that host
+        /// (that pattern, for a pattern), else those with a wildcard that covers it, as a TLS wildcard covers one label.
+        /// Paths alone in <c>allow</c> count for no host, and a path alone picks none. <c>issuer init</c> lets no two
+        /// sets list the same host, so more than one means files put here some other way.
+        /// </summary>
+        public IReadOnlyList<string> Find(AudienceEntry entry)
+        {
             if (entry.Host is not { } host)
-                return null;
+                return [];
 
-            var own = PathFor(host);
-            if (File.Exists(own))
+            var sets = Sets().ToList();
+            List<string> own = [.. sets.Where(s => s.Set.Allow.Any(a => a.Host == host)).Select(s => s.Path)];
+            if (own.Count > 0 || entry.IsPattern)
                 return own;
-
-            var dot = host.IndexOf('.');
-            if (!entry.IsPattern && dot > 0 && PathFor("*" + host[dot..]) is var wildcard && File.Exists(wildcard))
-                return wildcard;
-            return null;
+            return [.. sets.Where(s => s.Set.Allow.Any(a => a.IsPattern && a.CoversHost(host))).Select(s => s.Path)];
         }
 
         /// <summary>Whether a command's argument names a set file rather than a host: set files end in .json, hosts never do.</summary>

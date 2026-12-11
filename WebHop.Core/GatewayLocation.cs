@@ -125,10 +125,12 @@ namespace WebHop.Core
         }
 
         /// <summary>
-        /// Reads <c>issuer init --gateway</c>, which takes any form <see cref="TryParse"/> does, and a named hub also as
-        /// a URL, and keeps the shortest: without the URL's scheme and its default port, a trailing <c>/</c> or the
-        /// default path. <paramref name="scheme"/> is the URL's scheme, which must be the one of the set's hosts, as
-        /// origins take theirs from <c>aud</c>; null when there was none.
+        /// Reads <c>issuer init --gateway</c>, which takes any form <see cref="TryParse"/> does, and a named hub also
+        /// without the <c>//</c> (<c>example.com</c>, <c>example.com/t-7f3k9q</c>) or as a URL, and keeps the shortest:
+        /// without the URL's scheme and its default port, a trailing <c>/</c> or the default path. A hub's name needs a
+        /// dot there, so that a path missing its <c>/</c>, such as <c>t-7f3k9q</c>, names no host.
+        /// <paramref name="scheme"/> is the URL's scheme, which must be the one of the set's hosts, as origins take
+        /// theirs from <c>aud</c>; null when there was none.
         /// </summary>
         public static bool TryParseArgument(string value, [NotNullWhen(true)] out GatewayLocation? location, out string? scheme,
             [NotNullWhen(false)] out string? error)
@@ -146,6 +148,10 @@ namespace WebHop.Core
                     return Fail($"`{value}` is not an http(s) URL", out error);
                 // From //, as the relative form
                 text = value[(schemeEnd + 1)..];
+            }
+            else if (!value.StartsWith('/') && value.Split('/', 2)[0].Contains('.'))
+            {
+                text = "//" + value;
             }
 
             if (text.StartsWith("//", StringComparison.Ordinal))

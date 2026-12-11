@@ -15,7 +15,7 @@ It's also the library behind the token commands of [`webhop`](https://www.nuget.
 using WebHop.Core;
 
 // The private set, as webhop issuer init wrote it
-var keys = KeySet.Load("_.example.com.json");
+var keys = KeySet.Load("h3x9k2p7m4qz.json");
 
 var token = keys.Issue(new TokenRequest
 {

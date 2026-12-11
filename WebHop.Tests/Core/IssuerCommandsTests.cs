@@ -53,13 +53,13 @@ namespace WebHop.Tests.Core
         [Test]
         public void Init_takes_every_entry_the_gateway_and_lifetimes()
         {
-            Issuer("init", "/frontend/", "example.com/api/v1", "app2.example.com", "/status", "/frontend", "--gateway", "/t-7f3k9q",
+            Issuer("init", "/frontend/", "example.com/api/v1", "app2.example.com", "/status", "/frontend/", "--gateway", "/t-7f3k9q",
                 "--lifetime", "7d", "--max-lifetime", "30d");
 
             var set = KeySet.Load(SetPath);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(set.Allow.Select(a => a.Value), Is.EqualTo(new[] { "/frontend/", "https://example.com/api/v1", "https://app2.example.com/", "/status", "/frontend" }));
+                Assert.That(set.Allow.Select(a => a.Value), Is.EqualTo(new[] { "/frontend/", "https://example.com/api/v1", "https://app2.example.com/", "/status" }));
                 Assert.That(set.Gateway.Value, Is.EqualTo("/t-7f3k9q"));
                 Assert.That(set.Lifetime, Is.EqualTo(TimeSpan.FromDays(7)));
                 Assert.That(set.MaxLifetime, Is.EqualTo(TimeSpan.FromDays(30)));
@@ -91,6 +91,17 @@ namespace WebHop.Tests.Core
         }
 
         [Test]
+        public void Init_takes_the_hub_as_a_host_name()
+        {
+            Issuer("init", "*.example.com", "--gateway", "example.com");
+
+            var set = KeySet.Load(SetPath);
+            Assert.That(set.Gateway.Value, Is.EqualTo("//example.com"));
+            Assert.That(set.HubHosts, Is.EqualTo(new[] { "example.com" }));
+            Assert.That(error.ToString(), Does.Contain("https://app1.example.com opens its tunnels at wss://example.com/webhop, the hub").And.Contain("/webhop/ask"));
+        }
+
+        [Test]
         public void Init_keeps_the_shortest_form_of_a_named_hub()
         {
             Issuer("init", "*.example.com", "--gateway", "https://hub.example.com:443/webhop/");
@@ -105,7 +116,7 @@ namespace WebHop.Tests.Core
             Issuer("init", "webhop.example.net", "*.example.com", "--gateway", "https://hub.example.com");
 
             Assert.That(error.ToString(), Does.Contain("https://app1.example.com opens its tunnels at wss://hub.example.com/webhop, the hub")
-                .And.Not.Contain("--gateway '//*'"));
+                .And.Not.Contain("instead"));
         }
 
         [Test]
@@ -113,7 +124,7 @@ namespace WebHop.Tests.Core
         {
             Issuer("init", "*.example.com");
 
-            Assert.That(error.ToString(), Does.Contain("wss://app1.example.com/webhop").And.Contain("--gateway '//*'"));
+            Assert.That(error.ToString(), Does.Contain("wss://app1.example.com/webhop").And.Contain("--gateway example.com instead"));
         }
 
         [Test]
