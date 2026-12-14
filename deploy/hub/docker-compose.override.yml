@@ -1,0 +1,10 @@
+services:
+  webserver:
+    ports: !reset []  # no ports on this server: the proxy reaches the web server over its network
+    networks:
+      default:
+      proxy:
+        aliases: [webhop]
+networks:
+  proxy:
+    external: true

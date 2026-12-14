@@ -59,7 +59,7 @@ The token is sent each time a tunnel opens, and whoever reads it can serve as th
 
 ## Several sites on one gateway
 
-What an app serves is in its token: a URL, a path alone (served on whatever host the app connects to), a host pattern such as `https://*.example.com/robots.txt`, or several of them. Point several names at one gateway (a wildcard DNS record such as `*.gateway.example.com` and a matching certificate, which [deploy/traefik](../deploy/traefik/README.md) gets from Let's Encrypt), create one key set for all of them, and give each app a token of its own:
+What an app serves is in its token: a URL, a path alone (served on whatever host the app connects to), a host pattern such as `https://*.example.com/robots.txt`, or several of them. Point several names at one gateway (a wildcard DNS record such as `*.gateway.example.com` and certificates for its names, which [deploy/hub](../deploy/hub/README.md) gets from Let's Encrypt), create one key set for all of them, and give each app a token of its own:
 
 ```sh
 webhop issuer init *.gateway.example.com

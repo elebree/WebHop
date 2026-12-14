@@ -1,0 +1,83 @@
+# Caddy, the web server when .env has no DNS_PROVIDER: the hub. docker-compose.yml includes this
+# file; run docker compose there.
+services:
+  webserver:
+    image: caddy:2
+    entrypoint: [/bin/sh, /read-keyset.sh]
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    # The key set only, which is public
+    environment:
+      WEBHOP_KEYSET: ${WEBHOP_KEYSET:?Set WEBHOP_KEYSET}
+    # 80 and 443, or where a proxy in front forwards to (HTTP_PORT, HTTPS_PORT)
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    configs:
+      - source: read-keyset
+        target: /read-keyset.sh
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      # Certificates and the ACME account; keep this volume, or every name needs a new certificate
+      # and runs into Let's Encrypt's weekly limits
+      - caddy_data:/data
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+
+configs:
+  # The names the key set fixes get their certificates at startup, so their visitors never wait for
+  # one: the hub, where origins open their tunnels, and the exact hosts in allow. A name under a
+  # wildcard gets one at its first TLS handshake, and only if the gateway's ask endpoint says that a
+  # connected origin serves it, so nobody can make Caddy use up the domain's Let's Encrypt limit
+  # with random names. Caddy renews those certificates during handshakes too, asking again first.
+  # reverse_proxy keeps the Host header, which the gateway picks the app by, passes WebSocket
+  # upgrades and sets X-Forwarded-For/-Proto. Caddy drops headers with underscores, such as
+  # X_Forwarded_For, by itself (checked with Caddy 2.11).
+  # No 256-bit curve on its own, as the NSA advised in December 2026: certificates get RSA 4096 keys
+  # instead of Caddy's default P-256 (2.11). Key exchange is the X25519MLKEM768 hybrid, which holds
+  # as long as ML-KEM-768 does, or P-384 or P-521 for clients without it. The ACME account key
+  # stays P-256: the Caddyfile has no setting for it, and only Let's Encrypt sees its public key.
+  # Behind a proxy (BEHIND_PROXY), connections from its subnet start with a PROXY protocol header,
+  # which gives Caddy the visitor's address, and HTTP/3 is left out: the proxy can't pass it
+  # through by SNI. Caddy reads no header from other addresses, which without BEHIND_PROXY is all.
+  caddyfile:
+    content: |
+      {
+      	admin off
+      	${ACME_EMAIL:+email ${ACME_EMAIL} }# Let's Encrypt account address, from ACME_EMAIL
+      	acme_ca https://acme${ACME_STAGING:+-staging}-v02.api.letsencrypt.org/directory
+      	key_type rsa4096
+      	servers :443 {
+      		listener_wrappers {
+      			proxy_protocol {
+      				${BEHIND_PROXY:+allow ${BEHIND_PROXY}}
+      				fallback_policy skip
+      			}
+      			tls
+      		}
+      		${BEHIND_PROXY:+protocols h1 h2}
+      	}
+      	on_demand_tls {
+      		ask http://gateway:8080{$$WEBHOP_PATH}/ask
+      	}
+      }
+
+      {$$WEBHOP_FIXED} {
+      	tls {
+      		curves x25519mlkem768 secp384r1 secp521r1
+      	}
+      	reverse_proxy gateway:8080
+      }
+
+      https:// {
+      	tls {
+      		on_demand
+      		curves x25519mlkem768 secp384r1 secp521r1
+      	}
+      	reverse_proxy gateway:8080
+      }

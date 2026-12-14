@@ -91,7 +91,7 @@ WEBHOP_KEYSET=<whk_…> docker compose up --build -d
 
 `WEBHOP_KEYSET` can also go in a `.env` file next to `docker-compose.yml`.
 
-For a public host with https on one host name or on every subdomain of a domain, [deploy/traefik](../deploy/traefik/README.md) runs the gateway behind Traefik with Docker Compose and a Let's Encrypt certificate, issued through your DNS host's API.
+For a public host with https on one host name or on every subdomain of a domain, [deploy/hub](../deploy/hub/README.md) runs the gateway behind Caddy or Traefik with Docker Compose and Let's Encrypt certificates, with or without your DNS host's API.
 
 To build the image on its own, build from the repository root, since the Dockerfile needs the sibling projects:
 

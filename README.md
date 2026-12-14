@@ -25,9 +25,7 @@ Everything HTTP passes through: streamed bodies of any size, WebSockets, server-
 
 ## Quick start
 
-Below, `https://gateway.example.com/` stands for your gateway's URL.
-
-### 1. Install `webhop` and create the gateway's keys
+### 1. Install `webhop`
 
 Servers open tunnels with a token you issue for each of them, signed with your key. The gateway checks tokens with your public keys only, so it holds no secret that could make one; public visitors need nothing. On your own machine, install the `webhop` command line tool:
 
@@ -43,37 +41,40 @@ Or download a standalone binary that runs without .NET:
 [![Linux arm64](https://img.shields.io/badge/Linux-arm64-FCC624)](https://github.com/elebree/WebHop/releases/latest/download/webhop-linux-arm64.tar.gz)
 [![macOS arm64](https://img.shields.io/badge/macOS-arm64-A2AAAD)](https://github.com/elebree/WebHop/releases/latest/download/webhop-osx-arm64.tar.gz)
 
-Then create a key set for the gateway:
-
-```sh
-webhop issuer init gateway.example.com
-```
-
-It keeps the private key set in your user profile and prints the public set, `whk_…`, for the gateway.
-
 ### 2. Deploy the gateway
 
-The gateway runs on a public host with WebSockets enabled. Set the public set on it as `WEBHOP_KEYSET`.
+You need a server with Docker, ports 80 and 443 open, and a domain. Pick where apps are served, point DNS records at the server, and create the gateway's key set on your own machine:
 
-[WebHop.Gateway.Host](WebHop.Gateway.Host/README.md) is the ready-to-deploy gateway, with error pages for visitors and the IIS settings Azure App Service needs. Run its Docker image on your host (it serves http on port 8080; put a TLS-terminating proxy in front):
+| Apps are served on | DNS records | Key set |
+|---|---|---|
+| One host name: `webhop.example.com` | `webhop.example.com` | `webhop issuer init webhop.example.com` |
+| Every subdomain: `app1.example.com`, `app2.example.com`, … | `*.example.com`, `example.com` | `webhop issuer init "*.example.com" --gateway example.com` |
+| Every subdomain, with a wildcard certificate through your DNS host's API | `*.example.com` | `webhop issuer init "*.example.com"` |
+
+`issuer init` keeps the private key on your machine and prints the public key set, `whk_…`. On the server:
 
 ```sh
-docker run -d -p 8080:8080 -e WEBHOP_KEYSET=<whk_…> --restart unless-stopped elebree/webhop
+mkdir webhop && cd webhop
+curl -fsSLO "https://raw.githubusercontent.com/elebree/WebHop/main/deploy/hub/{docker-compose,webserver,webserver-dns-api}.yml"
+echo "WEBHOP_KEYSET=whk_…" > .env
+docker compose up -d
 ```
 
-Or publish it from a clone of this repository (needs the .NET 10 SDK) and deploy the `gateway` folder like any ASP.NET Core app:
+For the wildcard certificate, add your DNS host and its API key to `.env` before starting, named as on [its page](https://go-acme.github.io/lego/dns/), such as:
 
 ```sh
-git clone https://github.com/elebree/WebHop.git
-dotnet publish WebHop/WebHop.Gateway.Host -c Release -o gateway
+DNS_PROVIDER=porkbun
+PORKBUN_API_KEY=pk1_…
+PORKBUN_SECRET_API_KEY=sk1_…
 ```
 
-For **Azure App Service**, follow the [step-by-step guide](WebHop.Gateway.Host/README.md#azure-app-service). For **your own server**, [deploy/traefik](deploy/traefik/README.md) runs it behind Traefik with Docker Compose and a Let's Encrypt certificate, for one host name or a wildcard for every subdomain. To embed the gateway in your own ASP.NET Core app instead, or for reverse proxy and hosting notes, see [WebHop.Gateway](WebHop.Gateway/README.md).
+The gateway now serves https with certificates from Let's Encrypt. [deploy/hub](deploy/hub/README.md) compares the three setups and covers running behind nginx or a Caddy that already holds ports 80 and 443. To run the gateway on [Azure App Service](WebHop.Gateway.Host/README.md#azure-app-service), as a bare [Docker image](WebHop.Gateway.Host/README.md#docker) behind your own TLS proxy, or [inside your own ASP.NET Core app](WebHop.Gateway/README.md#in-an-existing-app), follow those links instead.
 
 ### 3. Issue a token for your server
 
 ```sh
-webhop token issue gateway.example.com
+webhop token issue webhop.example.com    # one host name
+webhop token issue app1.example.com      # every subdomain: any name under it, one per server
 ```
 
 It prints the server's token, `wh_…`, valid for 30 days. The token says where the gateway is and what the server serves there, so the server needs nothing else. To serve several sites on one gateway, see [Several sites on one gateway](WebHop.Gateway/README.md#several-sites-on-one-gateway).
@@ -86,7 +87,7 @@ Forward a local port with the token. On another machine, install `webhop` there 
 webhop http 5000 --token <token>
 ```
 
-The site on `localhost:5000` is now public at `https://gateway.example.com/`. On the machine with the key set, you can skip step 3: `webhop http 5000 --url gateway.example.com` issues a token valid for a day itself. For tunnels that run unattended next to other containers, there's also a [Docker image](WebHop.CLI/README.md#docker). All commands and flags: [webhop](WebHop.CLI/README.md).
+The site on `localhost:5000` is now public at the token's URL, such as `https://app1.example.com/`. On the machine with the key set, you can skip step 3: `webhop http 5000 --url app1.example.com` issues a token valid for a day itself. For tunnels that run unattended next to other containers, there's also a [Docker image](WebHop.CLI/README.md#docker). All commands and flags: [webhop](WebHop.CLI/README.md).
 
 ### 4b. Or connect an ASP.NET Core app directly
 
@@ -105,7 +106,7 @@ Start it with the token in `WEBHOP_TOKEN`, leaving out the launch profile, whose
 WEBHOP_TOKEN=<token> dotnet run --no-launch-profile
 ```
 
-The app is now public at `https://gateway.example.com/`. Options and configuration: [WebHop.Origin](WebHop.Origin/README.md).
+The app is now public at the token's URL. Options and configuration: [WebHop.Origin](WebHop.Origin/README.md).
 
 ## License
 

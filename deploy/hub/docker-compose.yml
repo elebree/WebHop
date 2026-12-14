@@ -1,0 +1,70 @@
+# The WebHop gateway behind Caddy or Traefik, as .env calls for:
+#   without DNS_PROVIDER  Caddy (webserver.yml), as a hub: the hub and the exact host names in
+#                         the key set get Let's Encrypt certificates at startup, and each app under
+#                         a wildcard gets one of its own when its origin first connects. Needs no
+#                         DNS API.
+#   with DNS_PROVIDER     Traefik (webserver-dns-api.yml), with a wildcard certificate through the
+#                         DNS host's API.
+# Both read the host names from WEBHOP_KEYSET, so .env names none. Copy .env.example to .env, fill
+# it in, then:
+#   docker compose up -d
+# Tested with Docker Compose 5.5.
+
+include:
+  # Compose loads only this file, so it pulls and runs only the web server in use. Both files name
+  # their service "webserver", so after a change to DNS_PROVIDER, docker compose up -d replaces one
+  # with the other on the same ports.
+  - webserver${DNS_PROVIDER:+-dns-api}.yml
+
+services:
+  gateway:
+    # The newest release; WEBHOP_IMAGE in .env pins another
+    image: ${WEBHOP_IMAGE:-elebree/webhop:latest}
+    # Only the public key set: the DNS credentials in .env stay with Traefik
+    environment:
+      WEBHOP_KEYSET: ${WEBHOP_KEYSET:?Set WEBHOP_KEYSET}
+    # No published port: only the web server reaches it, over the compose network. The gateway
+    # believes the web server's X-Forwarded-For/-Proto because the web server connects from a
+    # private address.
+    restart: unless-stopped
+
+configs:
+  # The web server's entrypoint: reads from the key set the host of its first allow entry
+  # (*.example.com or webhop.example.com), the gateway path, and the names it fixes, into the
+  # environment, where the web server's config takes them from. Then it runs the web server's
+  # command. The set is whk_ and base64url JSON, as `webhop issuer init` prints it. Kept here rather
+  # than in a .sh file, which a Windows checkout could give CRLF line endings that sh can't run.
+  read-keyset:
+    content: |
+      set -e
+      p=$$(printf %s "$${WEBHOP_KEYSET#whk_}" | tr '_-' '/+')
+      case $$(( $${#p} % 4 )) in 2) p="$$p==" ;; 3) p="$$p=" ;; esac
+      json=$$(printf %s "$$p" | base64 -d)
+      allow=$$(printf %s "$$json" | sed -n 's/.*"allow":\[\([^]]*\)\].*/\1/p')
+      WEBHOP_HOST=$$(printf %s "$$allow" | grep -o '"https\{0,1\}://[^/:"]*' | sed 's#.*//##' | head -n 1)
+      [ -n "$$WEBHOP_HOST" ] || { echo "WEBHOP_KEYSET allows no host" >&2; exit 1; }
+      # gw says where origins open their tunnels: a path, or // with a host and maybe a path. The
+      # path is the gateway path, /webhop without one. The host is the hub's: * makes the parent of
+      # each wildcard in allow one (example.com for *.example.com), else it names one.
+      gw=$$(printf %s "$$json" | sed -n 's/.*"gw":"\([^"]*\)".*/\1/p')
+      hub=
+      case $$gw in
+        //*) rest=$${gw#//}; hub=$${rest%%/*}; hub=$${hub%%:*}
+             case $$rest in */*) WEBHOP_PATH=/$${rest#*/} ;; esac ;;
+        *) WEBHOP_PATH=$$gw ;;
+      esac
+      parents=$$(printf %s "$$allow" | grep -o '"https\{0,1\}://\*\.[^/:"]*' | sed 's#.*//\*\.##')
+      case $$hub in '*') hubs=$$parents ;; *) hubs=$$hub ;; esac
+      # The names the set fixes, which get their certificates at startup: the hubs and the exact
+      # hosts in allow. Other names are under a wildcard and get theirs once their origin connects.
+      WEBHOP_FIXED=
+      for h in $$hubs $$(printf %s "$$allow" | grep -o '"https://[^*/:"][^/:"]*' | sed 's#.*//##'); do
+        case ", $$WEBHOP_FIXED, " in *", $$h, "*) ;; *) WEBHOP_FIXED=$${WEBHOP_FIXED:+$$WEBHOP_FIXED, }$$h ;; esac
+      done
+      # Without a hub, the origins of a wildcard connect on their own names, which need certificates
+      # before they connect: Traefik's wildcard has them, Caddy would get them only after
+      [ -z "$$parents" ] || [ -n "$$hubs" ] || [ "$$1" != caddy ] \
+        || { echo "WEBHOP_KEYSET has a wildcard but no hub, which Caddy needs: make it with webhop issuer init --gateway $$(printf %s "$$parents" | head -n 1), or set DNS_PROVIDER for Traefik" >&2; exit 1; }
+      export WEBHOP_HOST WEBHOP_FIXED WEBHOP_PATH="$${WEBHOP_PATH:-/webhop}"
+      echo "WebHop host: $$WEBHOP_HOST, fixed names: $${WEBHOP_FIXED:-none}, gateway path: $$WEBHOP_PATH"
+      exec "$$@"
