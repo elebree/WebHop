@@ -18,8 +18,10 @@ RUN if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
         esac \
         && . /etc/os-release \
         && sed -i "/Signed-By/ a Architectures: $BUILDARCH" /etc/apt/sources.list.d/ubuntu.sources \
-        && printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates\nComponents: main restricted\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\nArchitectures: %s\n' \
-            "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$TARGETARCH" > /etc/apt/sources.list.d/$TARGETARCH.sources \
+        # The security pocket too: the image's packages may come from it, and Multi-Arch: same
+        # libraries (libc6, libgcc-s1) must have the same version for both architectures
+        && printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main restricted\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\nArchitectures: %s\n' \
+            "$uri" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" "$TARGETARCH" > /etc/apt/sources.list.d/$TARGETARCH.sources \
         && dpkg --add-architecture $TARGETARCH \
         && apt-get update \
         && apt-get install -y clang $gcc llvm zlib1g-dev:$TARGETARCH \
