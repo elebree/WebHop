@@ -140,13 +140,13 @@ namespace WebHop.Tests.Core
         [Test]
         public void New_keys_and_sets_are_ml_dsa_65_unless_told_otherwise()
         {
-            var set = KeySet.Create([AudienceEntry.Parse("/")], algorithm: IssuerKey.ES256);
+            var set = KeySet.Create([AudienceEntry.Parse("/")], algorithm: IssuerKey.ES384);
             set.Rotate(DateTimeOffset.UtcNow);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(IssuerKey.DefaultAlgorithm, Is.EqualTo(IssuerKey.MLDsa65));
-                Assert.That(IssuerKey.Algorithms, Is.EqualTo(new[] { IssuerKey.MLDsa65, IssuerKey.ES256 }));
+                Assert.That(IssuerKey.Algorithms, Is.EqualTo(new[] { IssuerKey.MLDsa65, IssuerKey.ES384 }));
                 Assert.That(IssuerKey.Generate().Algorithm, Is.EqualTo(IssuerKey.MLDsa65));
                 Assert.That(KeySet.Create([AudienceEntry.Parse("/")]).SigningKey!.Algorithm, Is.EqualTo(IssuerKey.MLDsa65));
                 Assert.That(set.SigningKey!.Algorithm, Is.EqualTo(IssuerKey.MLDsa65), "rotating makes a key of the default, whatever the old one's");
@@ -218,7 +218,7 @@ namespace WebHop.Tests.Core
 
         [TestCase("alg", "ML-DSA-44", "is for ML-DSA-44")]
         [TestCase("alg", "ML-DSA-87", "is for ML-DSA-87")]
-        [TestCase("alg", "ES256", "not an EC key")]
+        [TestCase("alg", "ES384", "not an EC key")]
         [TestCase("kty", "EC", "not an AKP key")]
         [TestCase("kty", "OKP", "not an AKP key")]
         public void An_akp_key_must_be_ml_dsa_65(string member, string value, string message)

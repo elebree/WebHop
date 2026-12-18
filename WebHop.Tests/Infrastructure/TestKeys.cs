@@ -63,18 +63,18 @@ namespace WebHop.Tests.Infrastructure
         public static string Encode(string text) => Base64UrlText.Encode(Encoding.UTF8.GetBytes(text));
 
         /// <summary>
-        /// The signing key of an ES256 set (<see cref="SetOf"/> ES256 by default) as .NET's own ECDsa, read from the
+        /// The signing key of an ES384 set (<see cref="SetOf"/> ES384 by default) as .NET's own ECDsa, read from the
         /// set's file form, to sign without WebHop's code: in other encodings, or through another JWT library.
         /// </summary>
         public static ECDsa PrivateKey(KeySet? set = null)
         {
-            set ??= SetOf(IssuerKey.ES256);
+            set ??= SetOf(IssuerKey.ES384);
             using var json = JsonDocument.Parse(set.ToJson());
             var kid = set.SigningKey!.KeyId;
             var jwk = json.RootElement.GetProperty("keys").EnumerateArray().Single(k => k.GetProperty("kid").GetString() == kid);
             return ECDsa.Create(new ECParameters
             {
-                Curve = ECCurve.NamedCurves.nistP256,
+                Curve = ECCurve.NamedCurves.nistP384,
                 Q = new ECPoint { X = Base64UrlText.Decode(jwk.GetProperty("x").GetString()!), Y = Base64UrlText.Decode(jwk.GetProperty("y").GetString()!) },
                 D = Base64UrlText.Decode(jwk.GetProperty("d").GetString()!),
             });

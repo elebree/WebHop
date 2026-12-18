@@ -102,8 +102,8 @@ webhop token revoke <token>
 webhop issuer rotate *.example.com
 # One set for two domains; either finds it later
 webhop issuer init *.example.com *.example.org
-# A set with an ES256 key instead, for smaller tokens
-webhop issuer init gateway.example.com --alg ES256
+# A set with an ES384 key instead, for smaller tokens
+webhop issuer init gateway.example.com --alg ES384
 ```
 
 The values meant for other programs, `whk_…` and `wh_…`, go to standard output alone; what's said about them goes to standard error.
@@ -129,12 +129,12 @@ The values meant for other programs, `whk_…` and `wh_…`, go to standard outp
 | `--tunnels` | The most tunnels the server may keep open at once (default 3) |
 | `--relative` | Serve the path on whatever host the server connects to, instead of the host named |
 | `--gateway` | With `issuer init`: where servers open their tunnels. A path such as `/t-7f3k9q`; a host such as `example.com`, which makes it the hub where the servers of `*.example.com` connect, for Caddy's on-demand TLS; both, as `example.com/t-7f3k9q`; or `'//*'`, which makes the parent of each wildcard host a hub, one per domain of the set. Without a path, `issuer init` picks a random one, such as `/h3x9k2p7m4qz`, so scanners probing `/webhop` don't find the gateway. Default: a random path on each server's own name |
-| `--alg` | With `issuer init` and `issuer rotate`: the new key's algorithm, `ML-DSA-65` (default) or `ES256` |
+| `--alg` | With `issuer init` and `issuer rotate`: the new key's algorithm, `ML-DSA-65` (default) or `ES384` |
 | `--set` | The set's id or file, instead of finding it by host; with `issuer init`, the file to write |
 
 Hosts are written as `app1.example.com`, with a path (`app1.example.com/api/v1`) or as a URL (`https://app1.example.com`); without a scheme it's `https://`, and `http://` is for a gateway without TLS. zsh refuses an unquoted `*`, so `_.example.com` works too.
 
-Keys are ML-DSA-65, which is post-quantum, unless `--alg ES256` asks for ES256. `issuer rotate` moves an ES256 set over to ML-DSA-65: tokens of both keys stay valid until the old ones expire. An ML-DSA-65 token is about 5 KB, an ES256 one under 1 KB.
+Keys are ML-DSA-65, which is post-quantum, unless `--alg ES384` asks for ES384. `issuer rotate` moves an ES384 set over to ML-DSA-65: tokens of both keys stay valid until the old ones expire. An ML-DSA-65 token is about 5 KB, an ES384 one under 1 KB.
 
 Revoking writes the serial into the set's `deny` list, so it takes effect once the gateway runs with the new public set, which restarts it; servers reconnect within seconds.
 
@@ -142,7 +142,7 @@ Each set is a file named after its random id, such as `h3x9k2p7m4qz.json`, in `%
 
 The set is the one secret: whoever has it can issue any token the gateway's `allow` permits. On Unix the directory and files are readable by you only; on Windows they inherit your profile's access rules. Keep it out of repositories. A CI job gets the set as a secret file and passes its path with `--set`.
 
-If the set leaks, or ES256 can be forged, run `webhop issuer rotate <host> --drop-old`, deploy the public set it prints, and issue every token again. A plain `issuer rotate` would keep the old key verifying for up to `maxLifetime` (90 days by default), and `token revoke --all` doesn't help either: whoever has the key signs tokens with a fresh serial and a current issue time.
+If the set leaks, or ES384 can be forged, run `webhop issuer rotate <host> --drop-old`, deploy the public set it prints, and issue every token again. A plain `issuer rotate` would keep the old key verifying for up to `maxLifetime` (90 days by default), and `token revoke --all` doesn't help either: whoever has the key signs tokens with a fresh serial and a current issue time.
 
 ## Docker
 

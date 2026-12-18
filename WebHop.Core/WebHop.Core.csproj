@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
 
     <PackageId>WebHop.Core</PackageId>
-    <Description>Shared types for WebHop: the tunnel stream, header names, constants, and origin tokens: reading them, issuing them from an issuer's key set (ML-DSA-65 or ES256) and checking them as the gateway does. Its one dependency is BouncyCastle, for ML-DSA-65. Installed with WebHop.Origin and WebHop.Gateway; reference it directly only to issue tokens from your own app.</Description>
+    <Description>Shared types for WebHop: the tunnel stream, header names, constants, and origin tokens: reading them, issuing them from an issuer's key set (ML-DSA-65 or ES384) and checking them as the gateway does. Its one dependency is BouncyCastle, for ML-DSA-65. Installed with WebHop.Origin and WebHop.Gateway; reference it directly only to issue tokens from your own app.</Description>
   </PropertyGroup>
 
   <ItemGroup>

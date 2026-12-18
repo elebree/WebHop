@@ -11,19 +11,19 @@ namespace WebHop.Tests.Core
     /// <summary>
     /// WebHop signs and checks tokens with its own code. Microsoft.IdentityModel, referenced by the tests alone, is
     /// the independent reference: each accepts what the other signs, and both refuse the same forgeries. It knows
-    /// no ML-DSA, so these are ES256 tokens; ML-DSA-65 is checked against RFC 9964's example instead.
+    /// no ML-DSA, so these are ES384 tokens; ML-DSA-65 is checked against RFC 9964's example instead.
     /// </summary>
     public class IdentityModelInteropTests
     {
         private static readonly JsonWebTokenHandler Handler = new() { SetDefaultTimesOnTokenCreation = false };
 
-        private static KeySet Set => TestKeys.SetOf(IssuerKey.ES256);
+        private static KeySet Set => TestKeys.SetOf(IssuerKey.ES384);
 
         private static TokenValidationParameters Parameters(KeySet set) => new()
         {
             ValidIssuer = set.Issuer,
             ValidTypes = [Constants.TokenType],
-            ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256],
+            ValidAlgorithms = [SecurityAlgorithms.EcdsaSha384],
             ValidateAudience = false,
             IssuerSigningKeys = new JsonWebKeySet(set.ToPublicJson()).Keys,
             ClockSkew = TokenValidator.ClockSkew,
@@ -33,7 +33,7 @@ namespace WebHop.Tests.Core
         public async Task Tokens_webhop_issues_pass_identity_models_checks()
         {
             // Many, so that signatures whose r or s starts with zero bytes come along too
-            var set = KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], algorithm: IssuerKey.ES256);
+            var set = KeySet.Create([AudienceEntry.Parse("https://*.example.com/")], algorithm: IssuerKey.ES384);
             var parameters = Parameters(set);
 
             for (var i = 0; i < 300; i++)
@@ -56,7 +56,7 @@ namespace WebHop.Tests.Core
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(jwt.Alg, Is.EqualTo("ES256"));
+                Assert.That(jwt.Alg, Is.EqualTo("ES384"));
                 Assert.That(jwt.Typ, Is.EqualTo(Constants.TokenType));
                 Assert.That(jwt.Kid, Is.EqualTo(Set.SigningKey!.KeyId));
                 Assert.That(jwt.Issuer, Is.EqualTo(Set.Issuer));
@@ -70,7 +70,7 @@ namespace WebHop.Tests.Core
             var set = Set;
             var validator = new TokenValidator(set);
             using var ecdsa = TestKeys.PrivateKey(set);
-            var credentials = new SigningCredentials(new ECDsaSecurityKey(ecdsa) { KeyId = set.SigningKey!.KeyId }, SecurityAlgorithms.EcdsaSha256);
+            var credentials = new SigningCredentials(new ECDsaSecurityKey(ecdsa) { KeyId = set.SigningKey!.KeyId }, SecurityAlgorithms.EcdsaSha384);
 
             for (var i = 0; i < 300; i++)
             {
@@ -104,7 +104,7 @@ namespace WebHop.Tests.Core
         [TestCase("der signature")]
         [TestCase("signature of another token")]
         [TestCase("typ JWT")]
-        [TestCase("alg ES384")]
+        [TestCase("alg ES256")]
         [TestCase("another issuer")]
         [TestCase("expired")]
         public async Task Both_refuse_the_same_forgeries(string forgery)
@@ -140,7 +140,7 @@ namespace WebHop.Tests.Core
             var payload = JsonSerializer.Serialize(claims);
             var token = TestKeys.SignJson(payload, set);
             var parts = token[Constants.TokenPrefix.Length..].Split('.');
-            var other = KeySet.Create([AudienceEntry.Parse("/")], algorithm: IssuerKey.ES256);
+            var other = KeySet.Create([AudienceEntry.Parse("/")], algorithm: IssuerKey.ES384);
 
             switch (forgery)
             {
@@ -154,22 +154,22 @@ namespace WebHop.Tests.Core
                 case "changed payload":
                     return Join(parts[0], TestKeys.Encode(JsonSerializer.Serialize(TestKeys.Claims(set, origin: "admin"))), parts[2]);
                 case "changed header":
-                    return Join(TestKeys.Encode($$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{kid}}","x":1}"""), parts[1], parts[2]);
+                    return Join(TestKeys.Encode($$"""{"alg":"ES384","typ":"webhop+jwt","kid":"{{kid}}","x":1}"""), parts[1], parts[2]);
                 case "another key under the set's kid":
                     return Constants.TokenPrefix + KeySet.Sign(header, payload, other.SigningKey!);
                 case "another key's kid":
                     return TestKeys.SignJson(payload, set: other);
                 case "zero signature":
-                    return Join(parts[0], parts[1], Base64UrlText.Encode(new byte[64]));
+                    return Join(parts[0], parts[1], Base64UrlText.Encode(new byte[96]));
                 case "der signature":
                     using (var ecdsa = TestKeys.PrivateKey(set))
-                        return Join(parts[0], parts[1], Base64UrlText.Encode(ecdsa.SignData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
+                        return Join(parts[0], parts[1], Base64UrlText.Encode(ecdsa.SignData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence)));
                 case "signature of another token":
                     return Join(parts[0], parts[1], TestKeys.SignJson(JsonSerializer.Serialize(TestKeys.Claims(set, origin: "admin")), set)[Constants.TokenPrefix.Length..].Split('.')[2]);
                 case "typ JWT":
-                    return TestKeys.SignJson(payload, set, header: $$"""{"alg":"ES256","typ":"JWT","kid":"{{kid}}"}""");
-                case "alg ES384":
-                    return TestKeys.SignJson(payload, set, header: $$"""{"alg":"ES384","typ":"webhop+jwt","kid":"{{kid}}"}""");
+                    return TestKeys.SignJson(payload, set, header: $$"""{"alg":"ES384","typ":"JWT","kid":"{{kid}}"}""");
+                case "alg ES256":
+                    return TestKeys.SignJson(payload, set, header: $$"""{"alg":"ES256","typ":"webhop+jwt","kid":"{{kid}}"}""");
                 case "another issuer":
                     claims["iss"] = "someoneelse1";
                     return TestKeys.Sign(claims, set);

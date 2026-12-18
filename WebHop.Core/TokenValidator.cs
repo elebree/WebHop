@@ -11,7 +11,7 @@ namespace WebHop.Core
     /// <remarks>
     /// A token is <c>wh_</c> and a compact JWS (RFC 7515) of exactly one shape: header
     /// <c>{"alg":…,"typ":"webhop+jwt","kid":…}</c>, the claims, and a signature by the set's key named by
-    /// <c>kid</c>, with that key's algorithm: ML-DSA-65 (3309 bytes) or ES256 (64 bytes). The header's <c>alg</c>
+    /// <c>kid</c>, with that key's algorithm: ML-DSA-65 (3309 bytes) or ES384 (96 bytes). The header's <c>alg</c>
     /// must be the key's: the algorithm is never the token's choice, which closes JWT's algorithm confusion
     /// (<c>none</c>, a public key used as an HMAC secret, or one algorithm's signature checked as another's). Keys a
     /// header carries (<c>jwk</c>, <c>jku</c>, <c>x5c</c>, <c>x5u</c>) are ignored, and a header with <c>crit</c> is
@@ -25,7 +25,7 @@ namespace WebHop.Core
 
         /// <summary>
         /// The longest token read, prefix included, so a huge one costs nothing; real ones are about 5 KB with
-        /// ML-DSA-65 and under 1 KB with ES256.
+        /// ML-DSA-65 and under 1 KB with ES384.
         /// </summary>
         public const int MaxTokenLength = 16 * 1024;
 

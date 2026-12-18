@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace WebHop.Core
 {
     /// <summary>
-    /// One issuer key, as a JWK: an ML-DSA-65 key (RFC 9964's AKP) or an ECDSA P-256 key, which signs tokens with
+    /// One issuer key, as a JWK: an ML-DSA-65 key (RFC 9964's AKP) or an ECDSA P-384 key, which signs tokens with
     /// its own algorithm and no other. Its <c>kid</c> is its RFC 7638 thumbprint, so two keys never share a name. In
     /// a private set it has its private part (<c>priv</c> or <c>d</c>); a retired key keeps only its public part to
     /// verify tokens it signed before.
@@ -13,8 +13,8 @@ namespace WebHop.Core
         /// <summary>ML-DSA-65 (FIPS 204, RFC 9964): post-quantum, and what new keys use unless told otherwise.</summary>
         public const string MLDsa65 = "ML-DSA-65";
 
-        /// <summary>ES256 (RFC 7518): ECDSA on P-256 with SHA-256.</summary>
-        public const string ES256 = "ES256";
+        /// <summary>ES384 (RFC 7518): ECDSA on P-384 with SHA-384.</summary>
+        public const string ES384 = "ES384";
 
         public const string DefaultAlgorithm = MLDsa65;
 

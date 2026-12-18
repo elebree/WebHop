@@ -45,7 +45,7 @@ namespace WebHop.Tests.Core
         public void The_key_id_is_the_rfc_7638_thumbprint()
         {
             // IdentityModel knows EC keys' thumbprints; ML-DSA-65's is checked against RFC 9964's example
-            var set = Wildcard(algorithm: IssuerKey.ES256);
+            var set = Wildcard(algorithm: IssuerKey.ES384);
             using var json = JsonDocument.Parse(set.ToPublicJson());
             var jwk = new JsonWebKey(json.RootElement.GetProperty("keys")[0].GetRawText());
 
@@ -137,12 +137,12 @@ namespace WebHop.Tests.Core
         }
 
         [TestCase("alg", null, "states no alg")]
-        [TestCase("alg", "RS256", "WebHop's keys are ML-DSA-65 or ES256")]
+        [TestCase("alg", "RS256", "WebHop's keys are ML-DSA-65 or ES384")]
         [TestCase("kid", "someone-else", "thumbprint")]
-        [TestCase("crv", "P-384", "P-256")]
+        [TestCase("crv", "P-256", "P-384")]
         public void Keys_must_be_of_webhops_algorithms_with_their_thumbprint_as_kid(string member, string? value, string message)
         {
-            var json = JsonDocument.Parse(Wildcard(algorithm: IssuerKey.ES256).ToPublicJson()).RootElement;
+            var json = JsonDocument.Parse(Wildcard(algorithm: IssuerKey.ES384).ToPublicJson()).RootElement;
             var set = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json.GetRawText())!;
             var key = JsonSerializer.Deserialize<Dictionary<string, object?>>(set["keys"][0].GetRawText())!;
             if (value is null)
@@ -164,7 +164,7 @@ namespace WebHop.Tests.Core
         }
 
         [TestCase(IssuerKey.MLDsa65, 3309)]
-        [TestCase(IssuerKey.ES256, 64)]
+        [TestCase(IssuerKey.ES384, 96)]
         public void Issuing_signs_the_claims_in_the_documented_form(string algorithm, int signatureSize)
         {
             var set = Wildcard("/t-test1", algorithm);

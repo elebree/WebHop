@@ -479,20 +479,20 @@ namespace WebHop.Tests.Core
             Assert.That(error.ToString(), Does.Contain("with an ML-DSA-65 key"));
         }
 
-        [TestCase("ES256")]
-        [TestCase("es256")]
+        [TestCase("ES384")]
+        [TestCase("es384")]
         public void Init_takes_the_algorithm_in_any_case(string alg)
         {
             Issuer("init", "*.example.com", "--alg", alg);
 
-            Assert.That(KeySet.Load(SetPath).SigningKey!.Algorithm, Is.EqualTo(IssuerKey.ES256));
-            Assert.That(error.ToString(), Does.Contain("with an ES256 key"));
+            Assert.That(KeySet.Load(SetPath).SigningKey!.Algorithm, Is.EqualTo(IssuerKey.ES384));
+            Assert.That(error.ToString(), Does.Contain("with an ES384 key"));
         }
 
         [Test]
         public void Rotate_moves_to_ml_dsa_65_unless_told_otherwise_and_says_so()
         {
-            Issuer("init", "*.example.com", "--alg", "ES256");
+            Issuer("init", "*.example.com", "--alg", "ES384");
             var old = KeySet.Load(SetPath).SigningKey!.KeyId;
 
             Issuer("rotate", "_.example.com");
@@ -500,8 +500,8 @@ namespace WebHop.Tests.Core
             var set = KeySet.Load(SetPath);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(set.Keys.Select(k => (k.KeyId == old, k.Algorithm, k.CanSign)), Is.EqualTo(new[] { (true, IssuerKey.ES256, false), (false, IssuerKey.MLDsa65, true) }));
-                Assert.That(error.ToString(), Does.Contain($"Added ML-DSA-65 key {set.SigningKey!.KeyId}").And.Contain($"ES256 key {old} only verifies now"));
+                Assert.That(set.Keys.Select(k => (k.KeyId == old, k.Algorithm, k.CanSign)), Is.EqualTo(new[] { (true, IssuerKey.ES384, false), (false, IssuerKey.MLDsa65, true) }));
+                Assert.That(error.ToString(), Does.Contain($"Added ML-DSA-65 key {set.SigningKey!.KeyId}").And.Contain($"ES384 key {old} only verifies now"));
             }
         }
 
@@ -510,9 +510,9 @@ namespace WebHop.Tests.Core
         {
             Issuer("init", "*.example.com");
 
-            Issuer("rotate", "_.example.com", "--alg", "ES256");
+            Issuer("rotate", "_.example.com", "--alg", "ES384");
 
-            Assert.That(KeySet.Load(SetPath).SigningKey!.Algorithm, Is.EqualTo(IssuerKey.ES256));
+            Assert.That(KeySet.Load(SetPath).SigningKey!.Algorithm, Is.EqualTo(IssuerKey.ES384));
         }
 
         [TestCase("init", "*.example.com")]
@@ -524,7 +524,7 @@ namespace WebHop.Tests.Core
 
             var failure = Assert.Throws<CliException>(() => Issuer([.. args, "--alg", "RS256"]));
 
-            Assert.That(failure.Message, Is.EqualTo("--alg must be ML-DSA-65 or ES256, not `RS256`."));
+            Assert.That(failure.Message, Is.EqualTo("--alg must be ML-DSA-65 or ES384, not `RS256`."));
         }
 
         [Test]
@@ -532,7 +532,7 @@ namespace WebHop.Tests.Core
         {
             Issuer("help");
 
-            Assert.That(output.ToString(), Does.Contain("--alg string").And.Contain("ML-DSA-65 or ES256 (default ML-DSA-65)"));
+            Assert.That(output.ToString(), Does.Contain("--alg string").And.Contain("ML-DSA-65 or ES384 (default ML-DSA-65)"));
         }
 
         [TestCase("issuer", "bogus")]

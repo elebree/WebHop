@@ -12,7 +12,7 @@ namespace WebHop.Tests.Core
     /// wrong with them is what's tested.
     /// </summary>
     [TestFixture(IssuerKey.MLDsa65)]
-    [TestFixture(IssuerKey.ES256)]
+    [TestFixture(IssuerKey.ES384)]
     public class TokenValidatorTests(string algorithm)
     {
         private KeySet set = null!;
@@ -167,7 +167,7 @@ namespace WebHop.Tests.Core
         [TestCase(null)]
         [TestCase("\"none\"")]
         [TestCase("\"HS256\"")]
-        [TestCase("\"ES384\"")]
+        [TestCase("\"ES256\"")]
         [TestCase("\"ES512\"")]
         [TestCase("\"RS256\"")]
         [TestCase("\"PS256\"")]
@@ -185,7 +185,7 @@ namespace WebHop.Tests.Core
         {
             // Signed correctly with the key's algorithm all the same: the header must say so, exactly. OTHER is
             // WebHop's other algorithm, LOWER the key's in lowercase.
-            var other = Alg == IssuerKey.ES256 ? IssuerKey.MLDsa65 : IssuerKey.ES256;
+            var other = Alg == IssuerKey.ES384 ? IssuerKey.MLDsa65 : IssuerKey.ES384;
             var value = alg?.Replace("OTHER", other).Replace("LOWER", Alg.ToLowerInvariant()).Replace("ALG", Alg);
             var header = value is null
                 ? $$"""{"typ":"webhop+jwt","kid":"{{Kid}}"}"""

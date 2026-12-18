@@ -7,10 +7,10 @@ namespace WebHop.Tests.Core
 {
     /// <summary>Signing and checking with an issuer key, and reading keys back, whatever their algorithm.</summary>
     [TestFixture(IssuerKey.MLDsa65)]
-    [TestFixture(IssuerKey.ES256)]
+    [TestFixture(IssuerKey.ES384)]
     public class IssuerKeyTests(string algorithm)
     {
-        private static readonly byte[] Data = Encoding.ASCII.GetBytes("eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhcHAxIn0");
+        private static readonly byte[] Data = Encoding.ASCII.GetBytes("eyJhbGciOiJFUzM4NCJ9.eyJzdWIiOiJhcHAxIn0");
 
         [Test]
         public void A_new_key_has_the_algorithm_asked_for_and_signs()
@@ -35,7 +35,7 @@ namespace WebHop.Tests.Core
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(signature, Has.Length.EqualTo(algorithm == IssuerKey.MLDsa65 ? 3309 : 64));
+                Assert.That(signature, Has.Length.EqualTo(algorithm == IssuerKey.MLDsa65 ? 3309 : 96));
                 Assert.That(signature, Has.Length.EqualTo(key.SignatureSize));
                 Assert.That(key.Verify(Data, signature), Is.True);
                 Assert.That(key.WithoutPrivateKey().Verify(Data, signature), Is.True);
@@ -52,7 +52,7 @@ namespace WebHop.Tests.Core
             var key = IssuerKey.Generate(algorithm);
             var signature = key.Sign(Data);
 
-            // A different bit of each byte: all of ES256's, and every part of ML-DSA's 3309 in reasonable time
+            // A different bit of each byte: all of ES384's, and every part of ML-DSA's 3309 in reasonable time
             for (var i = 0; i < signature.Length; i++)
                 Assert.That(key.Verify(Data, Flip(signature, i * 8 + i % 8)), Is.False, $"signature byte {i}");
             for (var bit = 0; bit < Data.Length * 8; bit += 7)
@@ -121,8 +121,8 @@ namespace WebHop.Tests.Core
         [TestCase("kid", "someone-else", "thumbprint")]
         [TestCase("kid", null, "has no kid")]
         [TestCase("alg", null, "states no alg")]
-        [TestCase("alg", "RS256", "WebHop's keys are ML-DSA-65 or ES256")]
-        [TestCase("alg", "none", "WebHop's keys are ML-DSA-65 or ES256")]
+        [TestCase("alg", "RS256", "WebHop's keys are ML-DSA-65 or ES384")]
+        [TestCase("alg", "none", "WebHop's keys are ML-DSA-65 or ES384")]
         [TestCase("kty", "oct", "not an")]
         [TestCase("kty", null, "not an")]
         [TestCase("key_ops", "verify", "not a list of strings")]

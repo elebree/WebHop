@@ -488,7 +488,7 @@ namespace WebHop.Core.Commands
               {tool} issuer init *.example.com --gateway example.com
               {tool} issuer init webhop.example.com --gateway /t-7f3k9q
               {tool} issuer init example.com/api/v1 /frontend/
-              {tool} issuer rotate *.example.com --alg ES256
+              {tool} issuer rotate *.example.com --alg ES384
 
             FLAGS:
               --alg string            the new key's algorithm: {string.Join(" or ", IssuerKey.Algorithms)} (default {IssuerKey.DefaultAlgorithm})

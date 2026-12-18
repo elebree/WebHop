@@ -9,12 +9,12 @@ namespace WebHop.Core
     /// </summary>
     internal abstract class KeyAlgorithm
     {
-        public static readonly KeyAlgorithm ES256 = new Es256Algorithm();
+        public static readonly KeyAlgorithm ES384 = new Es384Algorithm();
 
         public static readonly KeyAlgorithm MLDsa65 = new MLDsa65Algorithm();
 
         /// <summary>Every algorithm WebHop's keys may have; the first is what new keys get by default.</summary>
-        public static IReadOnlyList<KeyAlgorithm> All { get; } = [MLDsa65, ES256];
+        public static IReadOnlyList<KeyAlgorithm> All { get; } = [MLDsa65, ES384];
 
         public static KeyAlgorithm? Find(string? name) => All.FirstOrDefault(a => a.Name == name);
 

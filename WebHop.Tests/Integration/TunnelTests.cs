@@ -695,8 +695,8 @@ namespace WebHop.Tests.Integration
 
         private static X509Certificate2 SelfSignedCertificate()
         {
-            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            using var certificate = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256)
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+            using var certificate = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA384)
                 .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
             // SChannel on Windows can't use an ephemeral key; one loaded from a PFX it can
             return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
