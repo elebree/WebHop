@@ -7,8 +7,8 @@ namespace WebHop.Origin
 {
     /// <summary>
     /// Restores what the application would see if it faced the client directly: scheme, remote address
-    /// and the gateway's request id. Only the gateway can write to a tunnel and it always overwrites
-    /// these headers, so they are trusted here.
+    /// and the gateway's request id, and a WebSocket as the <c>GET</c> it is outside the tunnel. Only the
+    /// gateway can write to a tunnel and it always overwrites these headers, so they are trusted here.
     /// </summary>
     internal sealed class ForwardedHeadersApplication<TContext>(IHttpApplication<TContext> application) : IHttpApplication<TContext>
         where TContext : notnull
@@ -36,6 +36,8 @@ namespace WebHop.Origin
                 {
                     identifier.TraceIdentifier = requestId[0]!;
                 }
+
+                WebSocketUpgradeFeature.Apply(features, request);
             }
 
             return application.CreateContext(features);

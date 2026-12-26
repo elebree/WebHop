@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Threading.Channels;
 using WebHop.Core;
 
@@ -40,6 +41,9 @@ namespace WebHop.Gateway
         /// </summary>
         public bool ServesHost(string host) => Volatile.Read(ref routes).NamedHosts.Contains(host);
 
+        /// <summary>Whether the origin's tunnels carry HTTP/2, rather than HTTP/1.1.</summary>
+        public bool SpeaksHttp2(string originId) => Volatile.Read(ref routes).Http2Origins.Contains(originId);
+
         /// <summary>How many tunnels of the origin are admitted.</summary>
         public int OpenTunnels(string originId)
         {
@@ -49,10 +53,12 @@ namespace WebHop.Gateway
 
         /// <summary>
         /// Counts a tunnel of <paramref name="originId"/> serving <paramref name="served"/> before it's accepted,
-        /// unless the id is connected serving something else, or has <paramref name="maxTunnels"/> already.
+        /// unless the id is connected serving something else or in the other HTTP version, as requests to it go out in
+        /// one version whichever tunnel they take, or has <paramref name="maxTunnels"/> already.
         /// An admitted tunnel is run with <see cref="RunTunnelAsync"/>, or given back with <see cref="Release"/>.
         /// </summary>
-        public Admission Admit(string originId, IReadOnlyList<ServedRoute> served, int maxTunnels)
+        /// <param name="http2">The tunnel carries HTTP/2 (<see cref="Constants.Http2Subprotocol"/>), not HTTP/1.1.</param>
+        public Admission Admit(string originId, IReadOnlyList<ServedRoute> served, int maxTunnels, bool http2 = false)
         {
             var binding = ServedRoute.Key(served);
             lock (sync)
@@ -60,7 +66,7 @@ namespace WebHop.Gateway
                 if (origins.TryGetValue(originId, out var tunnel))
                 {
                     // One aud per origin id at a time, as one host per id before
-                    if (tunnel.Binding != binding)
+                    if (tunnel.Binding != binding || tunnel.Http2 != http2)
                         return Admission.OtherAudience;
                     if (tunnel.Connections >= maxTunnels)
                         return Admission.Full;
@@ -68,9 +74,10 @@ namespace WebHop.Gateway
                     return Admission.Admitted;
                 }
 
-                origins[originId] = new OriginTunnel(served, binding) { Connections = 1 };
+                origins[originId] = new OriginTunnel(served, binding, http2) { Connections = 1 };
                 RebuildRoutes();
-                logger.LogInformation("Origin {OriginId} connected serving {Routes} ({Count} connected)", originId, ServedRoute.Describe(served), origins.Count);
+                logger.LogInformation("Origin {OriginId} connected over {Protocol} serving {Routes} ({Count} connected)",
+                    originId, http2 ? "HTTP/2" : "HTTP/1.1", ServedRoute.Describe(served), origins.Count);
                 return Admission.Admitted;
             }
         }
@@ -117,6 +124,9 @@ namespace WebHop.Gateway
                 // read-ahead on a stream still in the pool means the origin closed it
                 _ = stream.StartReadAhead().ContinueWith(t =>
                 {
+                    // Except that an HTTP/2 origin may send its settings first; they wait for the first read
+                    if (tunnel.Http2 && t.IsCompletedSuccessfully && t.Result.MessageType != WebSocketMessageType.Close)
+                        return;
                     if (entry.TryMarkDead())
                     {
                         logger.LogDebug("Idle tunnel stream of {OriginId} closed: {Reason}", originId,
@@ -165,12 +175,15 @@ namespace WebHop.Gateway
         private void RebuildRoutes() => Volatile.Write(ref routes, RouteTable.Build(origins));
 
         /// <summary>Routes by host, then the longest path; patterns (<c>*.example.com</c>) by the host one label up.</summary>
-        private sealed class RouteTable(Dictionary<string, Route[]> exact, Dictionary<string, Route[]> patterns, HashSet<string> namedHosts)
+        private sealed class RouteTable(Dictionary<string, Route[]> exact, Dictionary<string, Route[]> patterns, HashSet<string> namedHosts, HashSet<string> http2Origins)
         {
-            public static readonly RouteTable Empty = new([], [], []);
+            public static readonly RouteTable Empty = new([], [], [], []);
 
             /// <summary>The hosts URL entries name, for <see cref="ServesHost"/>.</summary>
             public HashSet<string> NamedHosts { get; } = namedHosts;
+
+            /// <summary>The ids of the origins whose tunnels carry HTTP/2, for <see cref="SpeaksHttp2"/>.</summary>
+            public HashSet<string> Http2Origins { get; } = http2Origins;
 
             public static RouteTable Build(Dictionary<string, OriginTunnel> origins)
             {
@@ -183,7 +196,8 @@ namespace WebHop.Gateway
                 return new RouteTable(
                     ByHost(routes.Where(r => !r.Host.StartsWith("*.", StringComparison.Ordinal)), host => host),
                     ByHost(routes.Where(r => r.Host.StartsWith("*.", StringComparison.Ordinal)), host => host[2..]),
-                    served.Where(x => x.Route.Named).Select(x => x.Route.Host).ToHashSet(StringComparer.Ordinal));
+                    served.Where(x => x.Route.Named).Select(x => x.Route.Host).ToHashSet(StringComparer.Ordinal),
+                    origins.Where(o => o.Value.Http2).Select(o => o.Key).ToHashSet(StringComparer.Ordinal));
 
                 static Dictionary<string, Route[]> ByHost(IEnumerable<(string Host, Route Route)> routes, Func<string, string> key) =>
                     routes.GroupBy(r => key(r.Host), r => r.Route)
@@ -222,10 +236,11 @@ namespace WebHop.Gateway
             public string NextOrigin() => originIds[(int)((uint)Interlocked.Increment(ref next) % (uint)originIds.Length)];
         }
 
-        private sealed class OriginTunnel(IReadOnlyList<ServedRoute> served, string binding)
+        private sealed class OriginTunnel(IReadOnlyList<ServedRoute> served, string binding, bool http2)
         {
             public IReadOnlyList<ServedRoute> Served { get; } = served;
             public string Binding { get; } = binding;
+            public bool Http2 { get; } = http2;
             public Channel<IdleStream> Idle { get; } = Channel.CreateUnbounded<IdleStream>();
             public int Connections { get; set; }
         }
@@ -245,7 +260,7 @@ namespace WebHop.Gateway
     {
         Admitted,
 
-        /// <summary>The origin id is connected serving something else (409).</summary>
+        /// <summary>The origin id is connected serving something else, or in the other HTTP version (409).</summary>
         OtherAudience,
 
         /// <summary>The origin has as many tunnels as its token and the host's budget allow (503).</summary>

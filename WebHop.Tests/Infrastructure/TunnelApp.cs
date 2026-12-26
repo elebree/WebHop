@@ -1,5 +1,8 @@
 using System.Net.WebSockets;
+using System.Text;
 using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using WebHop.Origin;
 
 namespace WebHop.Tests.Infrastructure
@@ -35,6 +38,7 @@ namespace WebHop.Tests.Infrastructure
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
             builder.Logging.ClearProviders();
+            builder.Services.AddControllers().AddApplicationPart(typeof(TunnelApp).Assembly);
             builder.WebHost.UseWebHop(o =>
             {
                 o.MaxReconnectDelay = TimeSpan.FromSeconds(1);
@@ -108,6 +112,8 @@ namespace WebHop.Tests.Infrastructure
 
             app.MapGet("/bytes/{count:int}", (int count) => Results.Bytes(new byte[count], "application/octet-stream"));
 
+            app.MapGet("/file", (HttpContext c) => c.Response.SendFileAsync(typeof(TunnelApp).Assembly.Location));
+
             app.MapPost("/count", async (HttpRequest request) =>
             {
                 long total = 0;
@@ -116,6 +122,14 @@ namespace WebHop.Tests.Infrastructure
                 while ((read = await request.Body.ReadAsync(buffer)) > 0)
                     total += read;
                 return total;
+            });
+
+            app.MapPost("/count-late/{ms:int}", async (int ms, HttpRequest request) =>
+            {
+                await Task.Delay(ms);
+                using var body = new MemoryStream();
+                await request.Body.CopyToAsync(body);
+                return body.Length;
             });
 
             app.MapGet("/slow/{ms:int}", async (int ms) =>
@@ -136,21 +150,45 @@ namespace WebHop.Tests.Infrastructure
                 }
             });
 
-            app.Map("/echo-ws", async (HttpContext c) =>
+            app.Map("/echo-ws", EchoAsync);
+            app.MapGet("/map-get/echo-ws", EchoAsync);
+            app.MapControllers();
+
+            // Sends the visitor the request and its status as the app sees them
+            app.MapGet("/describe-ws", async (HttpContext c) =>
             {
-                using var ws = await c.WebSockets.AcceptWebSocketAsync();
-                var buffer = new byte[4096];
-                while (true)
-                {
-                    var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
-                        return;
-                    }
-                    await ws.SendAsync(buffer.AsMemory(0, result.Count), result.MessageType, result.EndOfMessage, CancellationToken.None);
-                }
+                var hasBody = c.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody;
+                using var ws = await c.WebSockets.AcceptWebSocketAsync(c.WebSockets.WebSocketRequestedProtocols[0]);
+                var request = $"{c.Request.Method} {c.Request.Protocol}, Upgrade: {c.Request.Headers.Upgrade}, body: {hasBody}, status: {c.Response.StatusCode}";
+                await ws.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true, CancellationToken.None);
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
             });
+
+            app.MapGet("/refuse-ws", () => Results.StatusCode(StatusCodes.Status403Forbidden));
         }
+
+        /// <summary>Accepts a WebSocket and sends every message back until the visitor closes it.</summary>
+        internal static async Task EchoAsync(HttpContext context)
+        {
+            using var ws = await context.WebSockets.AcceptWebSocketAsync();
+            var buffer = new byte[4096];
+            while (true)
+            {
+                var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+                    return;
+                }
+                await ws.SendAsync(buffer.AsMemory(0, result.Count), result.MessageType, result.EndOfMessage, CancellationToken.None);
+            }
+        }
+    }
+
+    /// <summary>A controller's WebSocket endpoint as existing apps have it, for <see cref="TunnelApp"/>.</summary>
+    public class EchoController : ControllerBase
+    {
+        [HttpGet("/controller/echo-ws")]
+        public Task Get() => TunnelApp.EchoAsync(HttpContext);
     }
 }

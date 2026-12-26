@@ -14,12 +14,13 @@ namespace WebHop.Origin
         public string? AuthToken { get; set; } = Environment.GetEnvironmentVariable(Constants.AuthTokenEnvironmentVariable);
 
         /// <summary>
-        /// Upper bound on the tunnel streams kept open to the gateway. Each carries one HTTP connection,
-        /// so this caps the number of concurrent requests (and upgraded WebSockets). The token's <c>tun</c>
-        /// and the gateway (from its WebSocket budget) may set a lower limit, and the server honors the
-        /// smallest — so this is a ceiling, not a guarantee.
+        /// Upper bound on the tunnel streams kept open to the gateway. Each carries up to 100 requests (and
+        /// visitors' WebSockets) at once, so one is enough for most apps; the gateway fills one before it uses
+        /// the next, so more are spares for when it's full or drops. The token's <c>tun</c>, which all processes with
+        /// the token share, and the gateway (from its WebSocket budget) may set a lower limit, and the server honors
+        /// the smallest — so this is a ceiling, not a guarantee.
         /// </summary>
-        public int MaxConnections { get; set; } = 10;
+        public int MaxConnections { get; set; } = 1;
 
         /// <summary>Upper bound for the delay between reconnect attempts while the gateway is unreachable.</summary>
         public TimeSpan MaxReconnectDelay { get; set; } = TimeSpan.FromSeconds(30);

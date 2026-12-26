@@ -109,8 +109,8 @@ internal static class Help
                                      (default: {HttpCommand.GatewayEnvironmentVariable})
               --host-header string   Host header sent to the local server: `rewrite` for the
                                      target's host, or any value (default: the public host)
-              --connections int      tunnels to keep open; caps concurrent requests (default 10,
-                                     at most the token's limit)
+              --connections int      tunnels to keep open, each for up to 100 requests at once
+                                     (default 1, at most the token's limit)
               --warm-up              once connected through a hub, get each name's certificate
                                      ready (Caddy's on-demand TLS), so the first visitor doesn't
                                      wait; shows the names to this network in DNS and TLS

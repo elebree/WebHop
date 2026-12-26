@@ -66,7 +66,6 @@ namespace WebHop.CLI
                 Row("Session Status", StatusText(status)),
                 Row("Version", new Segment(AppVersion.Current)),
                 Row("Origin Id", new Segment(info.Token.Subject)),
-                Row("Tunnels", new Segment($"{status.OpenTunnels}/{status.MaxTunnels} open")),
                 Row("Forwarding", new Segment($"{info.PublicUrl} -> {info.Target.ToString().TrimEnd('/')}")),
                 Row("Token Expires", expiry),
             ];

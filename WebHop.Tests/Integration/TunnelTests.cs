@@ -183,29 +183,17 @@ namespace WebHop.Tests.Integration
             Assert.That(download.Length, Is.EqualTo(size));
         }
 
-        [Test]
-        public async Task Requests_run_concurrently_up_to_the_number_of_tunnels()
-        {
-            await using var gateway = await TestGateway.StartAsync();
-            await using var app = await TunnelApp.StartAsync(gateway, maxConnections: 4);
-            await app.WaitForTunnelsAsync();
-
-            var stopwatch = Stopwatch.StartNew();
-            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => gateway.Client.GetStringAsync("/slow/1000")));
-
-            // One at a time would take 4 s
-            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
-        }
-
-        [Test]
-        public async Task WebSockets_work_through_the_tunnel()
+        [TestCase("/echo-ws")]
+        [TestCase("/map-get/echo-ws")]
+        [TestCase("/controller/echo-ws")]
+        public async Task WebSockets_work_through_the_tunnel(string path)
         {
             await using var gateway = await TestGateway.StartAsync();
             await using var app = await TunnelApp.StartAsync(gateway);
             await app.WaitForTunnelsAsync();
 
             using var ws = new ClientWebSocket();
-            await ws.ConnectAsync(new Uri(gateway.Url.Replace("http://", "ws://") + "/echo-ws"), CancellationToken.None);
+            await ws.ConnectAsync(new Uri(gateway.Url.Replace("http://", "ws://") + path), CancellationToken.None);
             await ws.SendAsync("hello"u8.ToArray(), WebSocketMessageType.Text, true, CancellationToken.None);
             var buffer = new byte[64];
             var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
@@ -216,7 +204,44 @@ namespace WebHop.Tests.Integration
         }
 
         [Test]
-        public async Task A_visitor_disconnecting_aborts_the_request_and_the_tunnel_is_replaced()
+        public async Task The_app_sees_a_WebSocket_as_the_visitor_sent_it()
+        {
+            await using var gateway = await TestGateway.StartAsync();
+            await using var app = await TunnelApp.StartAsync(gateway);
+            await app.WaitForTunnelsAsync();
+
+            using var ws = new ClientWebSocket();
+            ws.Options.AddSubProtocol("chat");
+            await ws.ConnectAsync(new Uri(gateway.Url.Replace("http://", "ws://") + "/describe-ws"), CancellationToken.None);
+            var buffer = new byte[256];
+            var result = await ws.ReceiveAsync(buffer, CancellationToken.None);
+
+            Assert.That(Encoding.UTF8.GetString(buffer, 0, result.Count), Is.EqualTo("GET HTTP/1.1, Upgrade: websocket, body: False, status: 101"));
+            Assert.That(ws.SubProtocol, Is.EqualTo("chat"));
+        }
+
+        [TestCase("/refuse-ws", HttpStatusCode.Forbidden)]
+        [TestCase("/nowhere", HttpStatusCode.NotFound)]
+        [TestCase("/throw", HttpStatusCode.InternalServerError)]
+        // Pages, which the app would answer with 200: through HTTP/2 that would say the WebSocket is open
+        [TestCase("/ping", HttpStatusCode.BadRequest)]
+        [TestCase("/bytes/10", HttpStatusCode.BadRequest)]
+        [TestCase("/file", HttpStatusCode.BadRequest)]
+        public async Task A_WebSocket_the_app_does_not_accept_fails(string path, HttpStatusCode expected)
+        {
+            await using var gateway = await TestGateway.StartAsync();
+            await using var app = await TunnelApp.StartAsync(gateway);
+            await app.WaitForTunnelsAsync();
+
+            using var ws = new ClientWebSocket();
+            ws.Options.CollectHttpResponseDetails = true;
+            await Assert.CatchAsync<WebSocketException>(() => ws.ConnectAsync(new Uri(gateway.Url.Replace("http://", "ws://") + path), CancellationToken.None));
+
+            Assert.That(ws.HttpStatusCode, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task A_visitor_disconnecting_aborts_the_request()
         {
             await using var gateway = await TestGateway.StartAsync();
             await using var app = await TunnelApp.StartAsync(gateway, maxConnections: 2);
@@ -226,7 +251,6 @@ namespace WebHop.Tests.Integration
                 await Assert.CatchAsync<OperationCanceledException>(() => gateway.Client.GetAsync("/wait-for-abort", cts.Token));
 
             await app.RequestAborted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await app.WaitForTunnelsAsync();
             Assert.That(await gateway.Client.GetStringAsync("/ping"), Is.EqualTo("pong"));
         }
 

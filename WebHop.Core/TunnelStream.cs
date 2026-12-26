@@ -3,8 +3,8 @@ using System.Net.WebSockets;
 namespace WebHop.Core
 {
     /// <summary>
-    /// Duplex byte stream over a WebSocket. One tunnel stream carries one HTTP connection;
-    /// WebSocket message boundaries carry no meaning.
+    /// Duplex byte stream over a WebSocket. One tunnel stream carries one HTTP connection, and with it many
+    /// requests at once when that is HTTP/2; WebSocket message boundaries carry no meaning.
     /// </summary>
     public sealed class TunnelStream(WebSocket webSocket) : Stream
     {

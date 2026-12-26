@@ -106,11 +106,15 @@ namespace WebHop.Origin
                     var webSocket = new ClientWebSocket();
                     webSocket.Options.KeepAliveInterval = options.KeepAliveInterval;
                     webSocket.Options.CollectHttpResponseDetails = true;
+                    webSocket.Options.AddSubProtocol(Constants.Http2Subprotocol);
                     if (!string.IsNullOrEmpty(options.AuthToken))
                         webSocket.Options.SetRequestHeader("Authorization", "Bearer " + options.AuthToken);
                     try
                     {
                         await webSocket.ConnectAsync(endpoint.TunnelUri, cts.Token);
+                        // A gateway from before HTTP/2 tunnels accepts this one and would send HTTP/1.1 into it
+                        if (webSocket.SubProtocol != Constants.Http2Subprotocol)
+                            throw new NotSupportedException("the gateway doesn't support HTTP/2 tunnels; update it to this app's WebHop version");
                         LearnAdvertisedCap(webSocket);
                         OnConnected(Interlocked.Increment(ref open));
                         return new WebHopConnection(new TunnelStream(webSocket), endpoint, () =>
@@ -121,7 +125,8 @@ namespace WebHop.Origin
                     }
                     catch (Exception ex) when (!cts.IsCancellationRequested)
                     {
-                        var status = webSocket.HttpStatusCode;
+                        // An accepted handshake says nothing about why the tunnel can't be used; the exception does
+                        var status = webSocket.HttpStatusCode is HttpStatusCode.SwitchingProtocols ? 0 : webSocket.HttpStatusCode;
                         webSocket.Dispose();
                         delay = OnFailed(status, ex, delay);
                         await Task.Delay(delay, cts.Token);

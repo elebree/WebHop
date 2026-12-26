@@ -7,9 +7,9 @@ namespace WebHop.Gateway
     /// <summary>
     /// Where origins open tunnels. A tunnel is accepted when its token is good (else 401: a bad, expired or
     /// revoked token, an unknown kid, a wrong typ), may serve on the host it arrived on (else 403), its origin id
-    /// isn't connected serving something else (else 409), and the origin has fewer tunnels than its token's
-    /// <c>tun</c> and the host's WebSocket budget allow (else 503). 401 and 403 count towards
-    /// <see cref="HandshakeThrottle"/>. A tunnel lives no longer than its token.
+    /// isn't connected serving something else or in the other HTTP version (else 409), and the origin has fewer
+    /// tunnels than its token's <c>tun</c> and the host's WebSocket budget allow (else 503). 401 and 403 count
+    /// towards <see cref="HandshakeThrottle"/>. A tunnel lives no longer than its token.
     /// </summary>
     internal sealed class TunnelEndpoint(TunnelRegistry registry, TunnelAuthorization authorization, HandshakeThrottle throttle,
         IHostApplicationLifetime lifetime, ILogger logger, int maxConnectionsPerOrigin)
@@ -58,10 +58,12 @@ namespace WebHop.Gateway
             // Tunnels count per origin id, so processes sharing a token share its tun
             var maxTunnels = maxConnectionsPerOrigin > 0 ? Math.Min(token.Tunnels, maxConnectionsPerOrigin) : token.Tunnels;
             var served = ServedRoute.Of(token, host);
-            switch (registry.Admit(token.Subject, served, maxTunnels))
+            var offered = context.WebSockets.WebSocketRequestedProtocols;
+            var http2 = offered.Contains(Constants.Http2Subprotocol);
+            switch (registry.Admit(token.Subject, served, maxTunnels, http2))
             {
                 case Admission.OtherAudience:
-                    logger.LogWarning("Rejected tunnel of {OriginId} on {Host}: the origin id is connected serving something else (serial {Serial})",
+                    logger.LogWarning("Rejected tunnel of {OriginId} on {Host}: the origin id is connected serving something else, or in the other HTTP version (serial {Serial})",
                         token.Subject, host, token.Id);
                     context.Response.StatusCode = StatusCodes.Status409Conflict;
                     return;
@@ -78,9 +80,10 @@ namespace WebHop.Gateway
                 // Tell the origin how many tunnels it may keep open
                 context.Response.Headers[Headers.XWebhopMaxConnections] = maxTunnels.ToString(CultureInfo.InvariantCulture);
 
-                // Echo only the fixed marker when a browser authenticated through a subprotocol, never the token
-                var subProtocol = context.WebSockets.WebSocketRequestedProtocols.Contains(Constants.WebHopSubprotocol)
-                    ? Constants.WebHopSubprotocol
+                // Echo what the tunnel carries, or the fixed marker when a browser authenticated through a
+                // subprotocol, never the token
+                var subProtocol = http2 ? Constants.Http2Subprotocol
+                    : offered.Contains(Constants.WebHopSubprotocol) ? Constants.WebHopSubprotocol
                     : null;
                 webSocket = await context.WebSockets.AcceptWebSocketAsync(subProtocol);
             }
