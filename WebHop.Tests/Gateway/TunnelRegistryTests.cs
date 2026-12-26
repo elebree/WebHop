@@ -197,6 +197,24 @@ namespace WebHop.Tests.Gateway
         }
 
         [Test]
+        public void An_origin_id_speaks_one_http_version_at_a_time()
+        {
+            Assert.That(registry.Admit("device", [Route(Host)], 3), Is.EqualTo(Admission.Admitted));
+            Assert.That(registry.Admit("app", [Route(Host)], 3, http2: true), Is.EqualTo(Admission.Admitted));
+
+            Assert.That(registry.SpeaksHttp2("device"), Is.False);
+            Assert.That(registry.SpeaksHttp2("app"), Is.True);
+            Assert.That(registry.SpeaksHttp2("nobody"), Is.False);
+            Assert.That(registry.Admit("device", [Route(Host)], 3, http2: true), Is.EqualTo(Admission.OtherAudience));
+            Assert.That(registry.Admit("app", [Route(Host)], 3), Is.EqualTo(Admission.OtherAudience));
+
+            // Updated to HTTP/2, a device connects again once its last tunnel is closed
+            registry.Release("device");
+            Assert.That(registry.Admit("device", [Route(Host)], 3, http2: true), Is.EqualTo(Admission.Admitted));
+            Assert.That(registry.SpeaksHttp2("device"), Is.True);
+        }
+
+        [Test]
         public async Task An_origin_gets_no_more_tunnels_than_it_may_have()
         {
             await ConnectAsync("abc", Route(Host));

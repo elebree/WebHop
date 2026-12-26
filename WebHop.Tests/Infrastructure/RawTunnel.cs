@@ -29,10 +29,13 @@ namespace WebHop.Tests.Infrastructure
 
         /// <param name="host">The host the tunnel arrives on; the gateway is dialed on 127.0.0.1 whatever it is.</param>
         /// <param name="inSubprotocol">Sends the token as browsers do, in Sec-WebSocket-Protocol.</param>
-        public static async Task<RawTunnel> OpenAsync(TestGateway gateway, string? token, string host = "127.0.0.1", string endpoint = "/webhop", bool inSubprotocol = false)
+        /// <param name="http2">Offers to carry HTTP/2; else the tunnel carries HTTP/1.1.</param>
+        public static async Task<RawTunnel> OpenAsync(TestGateway gateway, string? token, string host = "127.0.0.1", string endpoint = "/webhop", bool inSubprotocol = false, bool http2 = false)
         {
             var socket = new ClientWebSocket();
             socket.Options.CollectHttpResponseDetails = true;
+            if (http2)
+                socket.Options.AddSubProtocol(Constants.Http2Subprotocol);
             if (inSubprotocol)
             {
                 socket.Options.AddSubProtocol(Constants.WebHopSubprotocol);

@@ -90,12 +90,13 @@ namespace WebHop.Origin
                 ApplicationServices = new ServiceCollection().AddSingleton(loggerFactory).BuildServiceProvider(),
             };
             kestrelOptions.Limits.MaxRequestBodySize = null;
+            LetVisitorsShareTunnels(kestrelOptions.Limits);
             // No "Server: Kestrel" for visitors to see; a Server header the app sets itself still goes out
             kestrelOptions.AddServerHeader = false;
-            // Idle tunnel streams wait for the gateway; it closes pooled connections it no longer needs.
-            // Not infinite: Kestrel then aborts every connection within a second (write data rate timeout)
+            // Idle tunnel streams wait for the gateway. Not infinite: Kestrel then aborts every connection within
+            // a second (write data rate timeout)
             kestrelOptions.Limits.KeepAliveTimeout = TimeSpan.FromHours(1);
-            kestrelOptions.Listen(new WebHopEndPoint(tunnelUri), listen => listen.Protocols = HttpProtocols.Http1);
+            kestrelOptions.Listen(new WebHopEndPoint(tunnelUri), listen => listen.Protocols = HttpProtocols.Http2);
 
             listenerFactory = new WebHopConnectionListenerFactory(options, token, loggerFactory);
             kestrel = new KestrelServer(Options.Create(kestrelOptions), listenerFactory, loggerFactory);
@@ -119,6 +120,36 @@ namespace WebHop.Origin
         {
             Dispose();
             return ValueTask.CompletedTask;
+        }
+
+        /// <summary>
+        /// Lifts the limits with which Kestrel ends or holds up a whole connection because of one request. To Kestrel
+        /// a connection is one client; a tunnel is the requests of many visitors, and none of them may end it for the
+        /// others. Visitors are held to such limits by the gateway, where each has a connection of their own.
+        /// </summary>
+        private static void LetVisitorsShareTunnels(KestrelServerLimits limits)
+        {
+            // Kestrel times how fast a connection as a whole moves data, so one stalled download or upload would end it
+            limits.MinRequestBodyDataRate = null;
+            limits.MinResponseDataRate = null;
+
+            // Room for whatever headers the gateway let through, and for those it adds. Requests beyond these limits
+            // fail, and far beyond them the connection does
+            limits.MaxRequestHeaderCount = 10_000;
+            limits.MaxRequestHeadersTotalSize = 1024 * 1024;
+            limits.Http2.MaxRequestHeaderFieldSize = 1024 * 1024;
+
+            // Data the app hasn't read yet counts against its own request's window and the connection's. By default
+            // two uploads that the app is slow to read fill the latter, and all others wait
+            limits.Http2.InitialConnectionWindowSize = limits.Http2.MaxStreamsPerConnection * limits.Http2.InitialStreamWindowSize;
+
+            // Kestrel refuses requests while the app is still busy with too many cancelled ones, and ends the
+            // connection of a client that goes on regardless. The refusals are enough: they end when the app catches up.
+            // There is no option for it, only this setting, which Kestrel reads once per process. It is a number per
+            // second; 0 would turn the check off, but then Kestrel may hang when it closes a faulty connection
+            const string maxRefusals = "Microsoft.AspNetCore.Server.Kestrel.Http2.MaxEnhanceYourCalmCount";
+            if (AppContext.GetData(maxRefusals) is null)
+                AppContext.SetData(maxRefusals, 1_000_000);
         }
 
         /// <summary>

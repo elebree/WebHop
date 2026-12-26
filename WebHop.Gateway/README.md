@@ -53,9 +53,15 @@ Set the public set with the `WEBHOP_KEYSET` environment variable or the `WebHop:
 
 Besides the keys, the set holds the issuer's limits on this gateway: `allow` lists the hosts and paths tokens may claim, `maxLifetime` caps how long a token may be valid, and `deny` and `issuedAfter` revoke tokens. The gateway reads the set at startup, so revoking a token (`webhop token revoke <token>`) means deploying the new set it prints. A tunnel lives no longer than its token: the gateway closes it when the token expires.
 
-A tunnel is refused with 401 when its token is bad, expired or revoked, 403 when the token doesn't serve the host the tunnel arrived on, 409 when its origin id is connected with a token that serves something else, and 503 when the app has as many tunnels open as its token allows. Addresses that keep presenting refused tokens are held off for a minute.
+A tunnel is refused with 401 when its token is bad, expired or revoked, 403 when the token doesn't serve the host the tunnel arrived on, 409 when its origin id is connected with a token that serves something else or in the [other HTTP version](#tunnels), and 503 when the app has as many tunnels open as its token allows. Addresses that keep presenting refused tokens are held off for a minute.
 
 The token is sent each time a tunnel opens, and whoever reads it can serve as that app until it expires or is revoked, so serve the gateway over https outside local development.
+
+## Tunnels
+
+Tunnels carry HTTP/2, so one WebSocket serves many requests at once: up to 100 with WebHop.Origin and `webhop`. The gateway fills an app's first tunnel before it uses the next, and when all are full, requests wait for a free place. One tunnel is enough for most apps; more are spares for when it's full or drops.
+
+An app says that it speaks HTTP/2 by offering the WebSocket subprotocol `webhop.h2`, which the gateway echoes. A tunnel opened without it carries HTTP/1.1, one request at a time, which suits small devices. All tunnels of an app must carry the same version. WebHop.Origin and `webhop` always use HTTP/2 and don't work with a gateway that doesn't know it, so update the gateway before the apps.
 
 ## Several sites on one gateway
 
@@ -114,7 +120,7 @@ Forwarded requests carry `X-Forwarded-For` (the client's address and port, or th
 - Enable **WebSockets** in the app's configuration.
 - Set `WEBHOP_KEYSET` as an application setting.
 - Issue tokens for `https://<your-app>.azurewebsites.net/` (`webhop issuer init <your-app>.azurewebsites.net`).
-- Mind the plan's WebSocket limit per instance: Free allows 5, Shared 35, Basic 350, Standard and up have no fixed limit. Every tunnel is one WebSocket, and so is every WebSocket your visitors open. On Free and Shared the gateway tells apps how many tunnels each may open (60% of the limit), leaving room for visitors; `WebHop:MaxWebSockets` overrides the detected limit.
+- Mind the plan's WebSocket limit per instance: Free allows 5, Shared 35, Basic 350, Standard and up have no fixed limit. Every tunnel is one WebSocket, whatever the number of requests in it, and so is every WebSocket your visitors open. On Free and Shared the gateway tells apps how many tunnels each may open (60% of the limit), leaving room for visitors; `WebHop:MaxWebSockets` overrides the detected limit.
 
 Step by step, with the Azure CLI or Visual Studio: [deploying WebHop.Gateway.Host](https://github.com/elebree/WebHop/tree/main/WebHop.Gateway.Host#azure-app-service).
 

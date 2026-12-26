@@ -42,7 +42,6 @@ WebHop                                                (Ctrl+C to quit)
 Session Status                online
 Version                       2.0.0
 Origin Id                     app1
-Tunnels                       3/3 open
 Forwarding                    https://app1.example.com -> http://localhost:5000
 Token Expires                 2026-12-19 14:00 UTC (in 29 days)
 
@@ -77,7 +76,7 @@ The commands and flags follow ngrok's.
 | `--log=stdout\|stderr\|<file>` | `stdout`/`stderr` print log lines instead of the live screen (also used when output is redirected); a file path keeps the screen and writes the log to the file |
 | `--log-level=debug\|info\|warn\|error\|crit` | How much to log (default `info`) |
 | `--log-format=term\|json` | Log line format |
-| `--connections` | Tunnels to keep open, at most the token's limit (WebHop-specific) |
+| `--connections` | Tunnels to keep open, at most the token's limit. Each carries up to 100 requests at once. Default: 1 (WebHop-specific) |
 | `--warm-up` | Once connected through a hub, request the gateway's status on each name the token serves, so that Caddy's on-demand TLS gets the name's certificate before the first visitor waits for it. The request never reaches your server. The live screen's `Certificates` row shows it running, then `ready` or why a name failed. It shows the names to the network this runs on, in the DNS lookup and the TLS handshake, where the tunnel shows only the hub's (WebHop-specific) |
 
 Flags can come in any order, before or after the command, as `--flag value` or `--flag=value`.

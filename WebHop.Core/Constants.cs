@@ -17,6 +17,13 @@ namespace WebHop.Core
         /// </summary>
         public const string WebHopSubprotocol = "webhop";
 
+        /// <summary>
+        /// WebSocket subprotocol an origin offers when its tunnel carries HTTP/2, so that one tunnel serves many
+        /// requests at once. The gateway echoes it to say it does the same. A tunnel opened without it carries
+        /// HTTP/1.1, one request at a time, which is all a small device needs to speak.
+        /// </summary>
+        public const string Http2Subprotocol = "webhop.h2";
+
         /// <summary>Prefix of the offered subprotocol that carries the origin's token.</summary>
         public const string TokenSubprotocolPrefix = "webhop.token.";
 

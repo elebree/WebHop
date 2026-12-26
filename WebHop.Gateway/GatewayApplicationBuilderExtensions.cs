@@ -56,7 +56,7 @@ namespace Microsoft.AspNetCore.Builder
                     return;
                 }
 
-                // Origins open tunnel streams here: one WebSocket per HTTP connection
+                // Origins open tunnel streams here: one WebSocket per HTTP connection, HTTP/2 or HTTP/1.1
                 if (path.Equals(endpoint, StringComparison.OrdinalIgnoreCase))
                 {
                     await tunnels.AcceptAsync(context);
@@ -77,7 +77,8 @@ namespace Microsoft.AspNetCore.Builder
                     return;
                 }
 
-                var error = await forwarder.SendAsync(context, $"http://{originId}/", tunnelClient.Invoker, tunnelClient.Config, new WebHopTransformer(originId));
+                var (invoker, config) = tunnelClient.For(originId);
+                var error = await forwarder.SendAsync(context, $"http://{originId}/", invoker, config, new WebHopTransformer(originId));
                 if (error != ForwarderError.None)
                 {
                     var exception = context.Features.Get<IForwarderErrorFeature>()?.Exception;
